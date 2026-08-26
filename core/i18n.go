@@ -411,31 +411,31 @@ const (
 	MsgCronIDLabel               MsgKey = "cron_id_label"
 	MsgCronFailedSuffix          MsgKey = "cron_failed_suffix"
 
-	MsgTimerNotAvailable  MsgKey = "timer_not_available"
-	MsgTimerUsage         MsgKey = "timer_usage"
-	MsgTimerAddUsage      MsgKey = "timer_add_usage"
-	MsgTimerAdded         MsgKey = "timer_added"
-	MsgTimerAddedExec     MsgKey = "timer_added_exec"
-	MsgTimerAddExecUsage  MsgKey = "timer_addexec_usage"
-	MsgTimerEmpty         MsgKey = "timer_empty"
-	MsgTimerListTitle     MsgKey = "timer_list_title"
-	MsgTimerListFooter    MsgKey = "timer_list_footer"
-	MsgTimerDelUsage      MsgKey = "timer_del_usage"
-	MsgTimerMuteUsage     MsgKey = "timer_mute_usage"
-	MsgTimerDeleted       MsgKey = "timer_deleted"
-	MsgTimerNotFound      MsgKey = "timer_not_found"
-	MsgTimerMuted         MsgKey = "timer_muted"
-	MsgTimerUnmuted       MsgKey = "timer_unmuted"
-	MsgTimerCardHint      MsgKey = "timer_card_hint"
-	MsgTimerBtnMute       MsgKey = "timer_btn_mute"
-	MsgTimerBtnUnmute     MsgKey = "timer_btn_unmute"
-	MsgTimerBtnDelete     MsgKey = "timer_btn_delete"
-	MsgTimerIDLabel       MsgKey = "timer_id_label"
-	MsgTimerScheduledLabel MsgKey = "timer_scheduled_label"
-	MsgTimerFailedSuffix  MsgKey = "timer_failed_suffix"
-	MsgCommandsTagAgent          MsgKey = "commands_tag_agent"
-	MsgCommandsTagShell          MsgKey = "commands_tag_shell"
-	MsgUpgradeTimeoutSuffix      MsgKey = "upgrade_timeout_suffix"
+	MsgTimerNotAvailable    MsgKey = "timer_not_available"
+	MsgTimerUsage           MsgKey = "timer_usage"
+	MsgTimerAddUsage        MsgKey = "timer_add_usage"
+	MsgTimerAdded           MsgKey = "timer_added"
+	MsgTimerAddedExec       MsgKey = "timer_added_exec"
+	MsgTimerAddExecUsage    MsgKey = "timer_addexec_usage"
+	MsgTimerEmpty           MsgKey = "timer_empty"
+	MsgTimerListTitle       MsgKey = "timer_list_title"
+	MsgTimerListFooter      MsgKey = "timer_list_footer"
+	MsgTimerDelUsage        MsgKey = "timer_del_usage"
+	MsgTimerMuteUsage       MsgKey = "timer_mute_usage"
+	MsgTimerDeleted         MsgKey = "timer_deleted"
+	MsgTimerNotFound        MsgKey = "timer_not_found"
+	MsgTimerMuted           MsgKey = "timer_muted"
+	MsgTimerUnmuted         MsgKey = "timer_unmuted"
+	MsgTimerCardHint        MsgKey = "timer_card_hint"
+	MsgTimerBtnMute         MsgKey = "timer_btn_mute"
+	MsgTimerBtnUnmute       MsgKey = "timer_btn_unmute"
+	MsgTimerBtnDelete       MsgKey = "timer_btn_delete"
+	MsgTimerIDLabel         MsgKey = "timer_id_label"
+	MsgTimerScheduledLabel  MsgKey = "timer_scheduled_label"
+	MsgTimerFailedSuffix    MsgKey = "timer_failed_suffix"
+	MsgCommandsTagAgent     MsgKey = "commands_tag_agent"
+	MsgCommandsTagShell     MsgKey = "commands_tag_shell"
+	MsgUpgradeTimeoutSuffix MsgKey = "upgrade_timeout_suffix"
 
 	MsgCronScheduleLabel MsgKey = "cron_schedule_label"
 	MsgCronNextRunLabel  MsgKey = "cron_next_run_label"
@@ -616,6 +616,8 @@ const (
 	MsgBuiltinCmdDir       MsgKey = "dir"
 	MsgBuiltinCmdDiff      MsgKey = "diff"
 	MsgBuiltinCmdPs        MsgKey = "ps"
+	MsgBuiltinCmdProject   MsgKey = "project"
+	MsgBuiltinCmdChat      MsgKey = "chat"
 
 	MsgDiffEmpty       MsgKey = "diff_empty"
 	MsgDiffNoDiff2HTML MsgKey = "diff_no_diff2html"
@@ -643,6 +645,245 @@ const (
 	MsgShowDirWithLocation MsgKey = "show_dir_with_location"
 	MsgShowReadFailed      MsgKey = "show_read_failed"
 
+	// Codex Desktop project/chat control messages are declared below after
+	// their translation extension map.
+)
+
+var codexDesktopMessages = map[MsgKey]map[Language]string{
+	MsgProjectNotSupported: {
+		LangEnglish:            "This agent cannot read Codex Desktop projects and chats.",
+		LangChinese:            "当前 Agent 无法读取 Codex Desktop 的项目和对话。",
+		LangTraditionalChinese: "目前 Agent 無法讀取 Codex Desktop 的專案和對話。",
+		LangJapanese:           "このエージェントは Codex Desktop のプロジェクトとチャットを読み取れません。",
+		LangSpanish:            "Este agente no puede leer los proyectos y chats de Codex Desktop.",
+	},
+	MsgProjectNeedsMultiWorkspace: {
+		LangEnglish:            "Project control requires multi-workspace mode.",
+		LangChinese:            "项目控制需要启用多工作目录模式。",
+		LangTraditionalChinese: "專案控制需要啟用多工作目錄模式。",
+		LangJapanese:           "プロジェクト操作にはマルチワークスペースモードが必要です。",
+		LangSpanish:            "El control de proyectos requiere el modo de múltiples espacios de trabajo.",
+	},
+	MsgProjectUsage: {
+		LangEnglish:            "Usage: `/project list [page] | select <number|name|id> | current`",
+		LangChinese:            "用法：`/project list [页码] | select <序号|名称|ID> | current`",
+		LangTraditionalChinese: "用法：`/project list [頁碼] | select <序號|名稱|ID> | current`",
+		LangJapanese:           "使い方：`/project list [ページ] | select <番号|名前|ID> | current`",
+		LangSpanish:            "Uso: `/project list [página] | select <número|nombre|id> | current`",
+	},
+	MsgProjectEmpty: {
+		LangEnglish:            "No Codex Desktop projects were found.",
+		LangChinese:            "没有找到 Codex Desktop 项目。",
+		LangTraditionalChinese: "找不到 Codex Desktop 專案。",
+		LangJapanese:           "Codex Desktop のプロジェクトが見つかりません。",
+		LangSpanish:            "No se encontraron proyectos de Codex Desktop.",
+	},
+	MsgProjectListTitle: {
+		LangEnglish:            "**Codex projects (%d) · page %d/%d**\n",
+		LangChinese:            "**Codex 项目（%d）· 第 %d/%d 页**\n",
+		LangTraditionalChinese: "**Codex 專案（%d）· 第 %d/%d 頁**\n",
+		LangJapanese:           "**Codex プロジェクト（%d）· %d/%d ページ**\n",
+		LangSpanish:            "**Proyectos de Codex (%d) · página %d/%d**\n",
+	},
+	MsgProjectListItem: {
+		LangEnglish:            "%s **%d. %s** · %d chats · %s\n  `%s`\n",
+		LangChinese:            "%s **%d. %s** · %d 个对话 · %s\n  `%s`\n",
+		LangTraditionalChinese: "%s **%d. %s** · %d 個對話 · %s\n  `%s`\n",
+		LangJapanese:           "%s **%d. %s** · %d チャット · %s\n  `%s`\n",
+		LangSpanish:            "%s **%d. %s** · %d chats · %s\n  `%s`\n",
+	},
+	MsgProjectPageHint: {
+		LangEnglish:            "\nPage %d/%d. Use `/project list <page>` to browse all projects.",
+		LangChinese:            "\n第 %d/%d 页。使用 `/project list <页码>` 查看全部项目。",
+		LangTraditionalChinese: "\n第 %d/%d 頁。使用 `/project list <頁碼>` 查看全部專案。",
+		LangJapanese:           "\n%d/%d ページ。`/project list <ページ>` ですべて表示できます。",
+		LangSpanish:            "\nPágina %d/%d. Usa `/project list <página>` para ver todos los proyectos.",
+	},
+	MsgProjectSelectUsage: {
+		LangEnglish:            "Usage: `/project select <number|project name|project id>`",
+		LangChinese:            "用法：`/project select <序号|项目名称|项目ID>`",
+		LangTraditionalChinese: "用法：`/project select <序號|專案名稱|專案ID>`",
+		LangJapanese:           "使い方：`/project select <番号|プロジェクト名|プロジェクトID>`",
+		LangSpanish:            "Uso: `/project select <número|nombre|id>`",
+	},
+	MsgProjectNotFound: {
+		LangEnglish:            "Project not found: %s",
+		LangChinese:            "没有找到项目：%s",
+		LangTraditionalChinese: "找不到專案：%s",
+		LangJapanese:           "プロジェクトが見つかりません：%s",
+		LangSpanish:            "Proyecto no encontrado: %s",
+	},
+	MsgProjectSelected: {
+		LangEnglish:            "✅ Project selected: **%s**\n`%s`\nUse `/chat list` to choose a chat.",
+		LangChinese:            "✅ 已选择项目：**%s**\n`%s`\n使用 `/chat list` 选择对话。",
+		LangTraditionalChinese: "✅ 已選擇專案：**%s**\n`%s`\n使用 `/chat list` 選擇對話。",
+		LangJapanese:           "✅ プロジェクトを選択しました：**%s**\n`%s`\n`/chat list` でチャットを選択してください。",
+		LangSpanish:            "✅ Proyecto seleccionado: **%s**\n`%s`\nUsa `/chat list` para elegir un chat.",
+	},
+	MsgProjectNoSelection: {
+		LangEnglish:            "No project is selected. Use `/project list` first.",
+		LangChinese:            "当前没有选择项目，请先使用 `/project list`。",
+		LangTraditionalChinese: "目前沒有選擇專案，請先使用 `/project list`。",
+		LangJapanese:           "プロジェクトが選択されていません。先に `/project list` を使ってください。",
+		LangSpanish:            "No hay un proyecto seleccionado. Usa primero `/project list`.",
+	},
+	MsgProjectCurrent: {
+		LangEnglish:            "Current project: **%s**\n`%s`",
+		LangChinese:            "当前项目：**%s**\n`%s`",
+		LangTraditionalChinese: "目前專案：**%s**\n`%s`",
+		LangJapanese:           "現在のプロジェクト：**%s**\n`%s`",
+		LangSpanish:            "Proyecto actual: **%s**\n`%s`",
+	},
+	MsgProjectRootMissing: {
+		LangEnglish:            "project directory is unavailable: %s",
+		LangChinese:            "项目目录不可用：%s",
+		LangTraditionalChinese: "專案目錄不可用：%s",
+		LangJapanese:           "プロジェクトディレクトリを利用できません：%s",
+		LangSpanish:            "el directorio del proyecto no está disponible: %s",
+	},
+	MsgProjectCardTitle: {
+		LangEnglish:            "Codex projects",
+		LangChinese:            "Codex 项目",
+		LangTraditionalChinese: "Codex 專案",
+		LangJapanese:           "Codex プロジェクト",
+		LangSpanish:            "Proyectos de Codex",
+	},
+	MsgProjectCardTitlePaged: {
+		LangEnglish:            "Codex projects · %d · %d/%d",
+		LangChinese:            "Codex 项目 · %d 个 · %d/%d",
+		LangTraditionalChinese: "Codex 專案 · %d 個 · %d/%d",
+		LangJapanese:           "Codex プロジェクト · %d · %d/%d",
+		LangSpanish:            "Proyectos de Codex · %d · %d/%d",
+	},
+	MsgProjectCardItem: {
+		LangEnglish:            "%s **%s** · %d chats · %s\n`%s`",
+		LangChinese:            "%s **%s** · %d 个对话 · %s\n`%s`",
+		LangTraditionalChinese: "%s **%s** · %d 個對話 · %s\n`%s`",
+		LangJapanese:           "%s **%s** · %d チャット · %s\n`%s`",
+		LangSpanish:            "%s **%s** · %d chats · %s\n`%s`",
+	},
+	MsgChatUsage: {
+		LangEnglish:            "Usage: `/chat list [page] | bind <number|id|title> | new [title] | current`",
+		LangChinese:            "用法：`/chat list [页码] | bind <序号|ID|标题> | new [标题] | current`",
+		LangTraditionalChinese: "用法：`/chat list [頁碼] | bind <序號|ID|標題> | new [標題] | current`",
+		LangJapanese:           "使い方：`/chat list [ページ] | bind <番号|ID|タイトル> | new [タイトル] | current`",
+		LangSpanish:            "Uso: `/chat list [página] | bind <número|id|título> | new [título] | current`",
+	},
+	MsgChatNoProject: {
+		LangEnglish:            "No project is selected. Use `/project list`, then `/project select <project>`.",
+		LangChinese:            "当前没有选择项目。请先使用 `/project list`，再执行 `/project select <项目>`。",
+		LangTraditionalChinese: "目前沒有選擇專案。請先使用 `/project list`，再執行 `/project select <專案>`。",
+		LangJapanese:           "プロジェクトが選択されていません。`/project list` の後に `/project select <プロジェクト>` を実行してください。",
+		LangSpanish:            "No hay un proyecto seleccionado. Usa `/project list` y después `/project select <proyecto>`.",
+	},
+	MsgChatEmpty: {
+		LangEnglish:            "Project **%s** has no Codex Desktop chats.",
+		LangChinese:            "项目 **%s** 中没有 Codex Desktop 对话。",
+		LangTraditionalChinese: "專案 **%s** 中沒有 Codex Desktop 對話。",
+		LangJapanese:           "プロジェクト **%s** に Codex Desktop のチャットはありません。",
+		LangSpanish:            "El proyecto **%s** no tiene chats de Codex Desktop.",
+	},
+	MsgChatListTitle: {
+		LangEnglish:            "**%s · chats (%d) · page %d/%d**\n",
+		LangChinese:            "**%s · 对话（%d）· 第 %d/%d 页**\n",
+		LangTraditionalChinese: "**%s · 對話（%d）· 第 %d/%d 頁**\n",
+		LangJapanese:           "**%s · チャット（%d）· %d/%d ページ**\n",
+		LangSpanish:            "**%s · chats (%d) · página %d/%d**\n",
+	},
+	MsgChatListItem: {
+		LangEnglish:            "%s **%d. %s** · `%s` · %s\n",
+		LangChinese:            "%s **%d. %s** · `%s` · %s\n",
+		LangTraditionalChinese: "%s **%d. %s** · `%s` · %s\n",
+		LangJapanese:           "%s **%d. %s** · `%s` · %s\n",
+		LangSpanish:            "%s **%d. %s** · `%s` · %s\n",
+	},
+	MsgChatPageHint: {
+		LangEnglish:            "\nPage %d/%d. Use `/chat list <page>` to browse every chat; newest chats are first.",
+		LangChinese:            "\n第 %d/%d 页。使用 `/chat list <页码>` 查看全部对话；最新对话排在最前。",
+		LangTraditionalChinese: "\n第 %d/%d 頁。使用 `/chat list <頁碼>` 查看全部對話；最新對話排在最前。",
+		LangJapanese:           "\n%d/%d ページ。`/chat list <ページ>` ですべて表示できます。新しいチャットが先です。",
+		LangSpanish:            "\nPágina %d/%d. Usa `/chat list <página>` para ver todos; los más recientes aparecen primero.",
+	},
+	MsgChatBindUsage: {
+		LangEnglish:            "Usage: `/chat bind <number|chat id|title>`",
+		LangChinese:            "用法：`/chat bind <序号|对话ID|标题>`",
+		LangTraditionalChinese: "用法：`/chat bind <序號|對話ID|標題>`",
+		LangJapanese:           "使い方：`/chat bind <番号|チャットID|タイトル>`",
+		LangSpanish:            "Uso: `/chat bind <número|id|título>`",
+	},
+	MsgChatNotFound: {
+		LangEnglish:            "Chat not found: %s",
+		LangChinese:            "没有找到对话：%s",
+		LangTraditionalChinese: "找不到對話：%s",
+		LangJapanese:           "チャットが見つかりません：%s",
+		LangSpanish:            "Chat no encontrado: %s",
+	},
+	MsgChatBound: {
+		LangEnglish:            "✅ Chat bound: **%s** (`%s`)\nMessages sent here will continue this Codex chat.",
+		LangChinese:            "✅ 已绑定对话：**%s**（`%s`）\n接下来发送的消息会继续这个 Codex 对话。",
+		LangTraditionalChinese: "✅ 已綁定對話：**%s**（`%s`）\n接下來傳送的訊息會繼續這個 Codex 對話。",
+		LangJapanese:           "✅ チャットをバインドしました：**%s**（`%s`）\n以後のメッセージはこの Codex チャットを継続します。",
+		LangSpanish:            "✅ Chat vinculado: **%s** (`%s`)\nLos siguientes mensajes continuarán este chat de Codex.",
+	},
+	MsgChatNew: {
+		LangEnglish:            "✅ New chat is ready. Send a message to create it in Codex.",
+		LangChinese:            "✅ 新对话已准备好。发送一条消息后，它会在 Codex 中创建。",
+		LangTraditionalChinese: "✅ 新對話已準備好。傳送一則訊息後，它會在 Codex 中建立。",
+		LangJapanese:           "✅ 新しいチャットを準備しました。メッセージ送信時に Codex で作成されます。",
+		LangSpanish:            "✅ El chat nuevo está listo. Envía un mensaje para crearlo en Codex.",
+	},
+	MsgChatNewNamed: {
+		LangEnglish:            "✅ New chat **%s** is ready. Send a message to create it in Codex.",
+		LangChinese:            "✅ 新对话 **%s** 已准备好。发送一条消息后，它会在 Codex 中创建。",
+		LangTraditionalChinese: "✅ 新對話 **%s** 已準備好。傳送一則訊息後，它會在 Codex 中建立。",
+		LangJapanese:           "✅ 新しいチャット **%s** を準備しました。メッセージ送信時に Codex で作成されます。",
+		LangSpanish:            "✅ El chat nuevo **%s** está listo. Envía un mensaje para crearlo en Codex.",
+	},
+	MsgChatCurrent: {
+		LangEnglish:            "Current chat: **%s** (`%s`)",
+		LangChinese:            "当前对话：**%s**（`%s`）",
+		LangTraditionalChinese: "目前對話：**%s**（`%s`）",
+		LangJapanese:           "現在のチャット：**%s**（`%s`）",
+		LangSpanish:            "Chat actual: **%s** (`%s`)",
+	},
+	MsgChatCurrentPending: {
+		LangEnglish:            "Current chat is new and has not received its first message yet.",
+		LangChinese:            "当前是一个新对话，尚未发送第一条消息。",
+		LangTraditionalChinese: "目前是一個新對話，尚未傳送第一則訊息。",
+		LangJapanese:           "現在は新しいチャットで、まだ最初のメッセージが送信されていません。",
+		LangSpanish:            "El chat actual es nuevo y aún no ha recibido su primer mensaje.",
+	},
+	MsgChatCardTitle: {
+		LangEnglish:            "Codex chats",
+		LangChinese:            "Codex 对话",
+		LangTraditionalChinese: "Codex 對話",
+		LangJapanese:           "Codex チャット",
+		LangSpanish:            "Chats de Codex",
+	},
+	MsgChatCardTitleProject: {
+		LangEnglish:            "%s · %d chats · %d/%d",
+		LangChinese:            "%s · %d 个对话 · %d/%d",
+		LangTraditionalChinese: "%s · %d 個對話 · %d/%d",
+		LangJapanese:           "%s · %d チャット · %d/%d",
+		LangSpanish:            "%s · %d chats · %d/%d",
+	},
+	MsgChatCardItem: {
+		LangEnglish:            "%s **%s**\n`%s` · %s",
+		LangChinese:            "%s **%s**\n`%s` · %s",
+		LangTraditionalChinese: "%s **%s**\n`%s` · %s",
+		LangJapanese:           "%s **%s**\n`%s` · %s",
+		LangSpanish:            "%s **%s**\n`%s` · %s",
+	},
+	MsgChatNewButton: {
+		LangEnglish:            "New chat",
+		LangChinese:            "新建对话",
+		LangTraditionalChinese: "新增對話",
+		LangJapanese:           "新しいチャット",
+		LangSpanish:            "Nuevo chat",
+	},
+}
+
+const (
 	// Multi-workspace messages
 	MsgWsNotEnabled             MsgKey = "ws_not_enabled"
 	MsgWsNoBinding              MsgKey = "ws_no_binding"
@@ -680,14 +921,49 @@ const (
 	MsgWsInitLocalPathsDisabled MsgKey = "ws_init_local_paths_disabled"
 	MsgBackgroundAutoDenied     MsgKey = "background_auto_denied"
 
+	// Codex Desktop project/chat control messages.
+	MsgProjectNotSupported        MsgKey = "project_not_supported"
+	MsgProjectNeedsMultiWorkspace MsgKey = "project_needs_multi_workspace"
+	MsgProjectUsage               MsgKey = "project_usage"
+	MsgProjectEmpty               MsgKey = "project_empty"
+	MsgProjectListTitle           MsgKey = "project_list_title"
+	MsgProjectListItem            MsgKey = "project_list_item"
+	MsgProjectPageHint            MsgKey = "project_page_hint"
+	MsgProjectSelectUsage         MsgKey = "project_select_usage"
+	MsgProjectNotFound            MsgKey = "project_not_found"
+	MsgProjectSelected            MsgKey = "project_selected"
+	MsgProjectNoSelection         MsgKey = "project_no_selection"
+	MsgProjectCurrent             MsgKey = "project_current"
+	MsgProjectRootMissing         MsgKey = "project_root_missing"
+	MsgProjectCardTitle           MsgKey = "project_card_title"
+	MsgProjectCardTitlePaged      MsgKey = "project_card_title_paged"
+	MsgProjectCardItem            MsgKey = "project_card_item"
+	MsgChatUsage                  MsgKey = "chat_usage"
+	MsgChatNoProject              MsgKey = "chat_no_project"
+	MsgChatEmpty                  MsgKey = "chat_empty"
+	MsgChatListTitle              MsgKey = "chat_list_title"
+	MsgChatListItem               MsgKey = "chat_list_item"
+	MsgChatPageHint               MsgKey = "chat_page_hint"
+	MsgChatBindUsage              MsgKey = "chat_bind_usage"
+	MsgChatNotFound               MsgKey = "chat_not_found"
+	MsgChatBound                  MsgKey = "chat_bound"
+	MsgChatNew                    MsgKey = "chat_new"
+	MsgChatNewNamed               MsgKey = "chat_new_named"
+	MsgChatCurrent                MsgKey = "chat_current"
+	MsgChatCurrentPending         MsgKey = "chat_current_pending"
+	MsgChatCardTitle              MsgKey = "chat_card_title"
+	MsgChatCardTitleProject       MsgKey = "chat_card_title_project"
+	MsgChatCardItem               MsgKey = "chat_card_item"
+	MsgChatNewButton              MsgKey = "chat_new_button"
+
 	// Agent system-prompt tool sections (Issue #1655). These are appended
 	// to the agent's own system prompt by core/interfaces.go AgentSystemPromptForLang
 	// so that operators running cc-connect with language="zh" see the
 	// send / cron / timer / relay tool documentation in their native
 	// language. Translation coverage is en + zh for this PR; additional
 	// languages fall back to en automatically.
-	MsgAgentSendToolPrompt MsgKey = "agent_send_tool_prompt"
-	MsgAgentCronToolPrompt MsgKey = "agent_cron_tool_prompt"
+	MsgAgentSendToolPrompt  MsgKey = "agent_send_tool_prompt"
+	MsgAgentCronToolPrompt  MsgKey = "agent_cron_tool_prompt"
 	MsgAgentTimerToolPrompt MsgKey = "agent_timer_tool_prompt"
 	MsgAgentRelayToolPrompt MsgKey = "agent_relay_tool_prompt"
 )
@@ -1021,6 +1297,8 @@ var messages = map[MsgKey]map[Language]string{
 	},
 	MsgHelp: {
 		LangEnglish: "📖 Available Commands\n\n" +
+			"/project [list|select|current]\n  Browse Codex Desktop projects\n\n" +
+			"/chat [list|bind|new|current]\n  Browse and control Codex Desktop chats\n\n" +
 			"/new [name]\n  Start a new session\n\n" +
 			"/list\n  List agent sessions\n\n" +
 			"/search <keyword>\n  Search sessions by name or ID\n\n" +
@@ -1065,6 +1343,8 @@ var messages = map[MsgKey]map[Language]string{
 			"Agent skills: auto-discovered from .claude/skills/<name>/SKILL.md etc.\n\n" +
 			"Permission modes: default / edit / plan / yolo",
 		LangChinese: "📖 可用命令\n\n" +
+			"/project [list|select|current]\n  查看和选择 Codex Desktop 项目\n\n" +
+			"/chat [list|bind|new|current]\n  查看和控制 Codex Desktop 对话\n\n" +
 			"/new [名称]\n  创建新会话\n\n" +
 			"/list\n  列出 Agent 会话列表\n\n" +
 			"/search <关键词>\n  搜索会话名称或 ID\n\n" +
@@ -1109,6 +1389,8 @@ var messages = map[MsgKey]map[Language]string{
 			"Agent Skills：自动发现自 .claude/skills/<name>/SKILL.md 等目录。\n\n" +
 			"权限模式：default / edit / plan / yolo",
 		LangTraditionalChinese: "📖 可用命令\n\n" +
+			"/project [list|select|current]\n  查看和選擇 Codex Desktop 專案\n\n" +
+			"/chat [list|bind|new|current]\n  查看和控制 Codex Desktop 對話\n\n" +
 			"/new [名稱]\n  建立新會話\n\n" +
 			"/list\n  列出 Agent 會話列表\n\n" +
 			"/search <關鍵詞>\n  搜尋會話名稱或 ID\n\n" +
@@ -1152,6 +1434,8 @@ var messages = map[MsgKey]map[Language]string{
 			"Agent Skills：自動發現自 .claude/skills/<name>/SKILL.md 等目錄。\n\n" +
 			"權限模式：default / edit / plan / yolo",
 		LangJapanese: "📖 利用可能なコマンド\n\n" +
+			"/project [list|select|current]\n  Codex Desktop プロジェクトの表示と選択\n\n" +
+			"/chat [list|bind|new|current]\n  Codex Desktop チャットの表示と操作\n\n" +
 			"/new [名前]\n  新しいセッションを開始\n\n" +
 			"/list\n  エージェントセッション一覧\n\n" +
 			"/switch <番号>\n  リスト番号でセッションを切り替え\n\n" +
@@ -1194,6 +1478,8 @@ var messages = map[MsgKey]map[Language]string{
 			"エージェントスキル: .claude/skills/<name>/SKILL.md などから自動検出。\n\n" +
 			"権限モード: default / edit / plan / yolo",
 		LangSpanish: "📖 Comandos disponibles\n\n" +
+			"/project [list|select|current]\n  Ver y seleccionar proyectos de Codex Desktop\n\n" +
+			"/chat [list|bind|new|current]\n  Ver y controlar chats de Codex Desktop\n\n" +
 			"/new [nombre]\n  Iniciar una nueva sesión\n\n" +
 			"/list\n  Listar sesiones del agente\n\n" +
 			"/switch <número>\n  Reanudar sesión por su número en la lista\n\n" +
@@ -3590,6 +3876,20 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese:           "新しいセッションを開始、引数: [名前]",
 		LangSpanish:            "Iniciar una nueva sesión, arg: [nombre]",
 	},
+	MsgBuiltinCmdProject: {
+		LangEnglish:            "Browse and select Codex Desktop projects",
+		LangChinese:            "查看并选择 Codex Desktop 项目",
+		LangTraditionalChinese: "查看並選擇 Codex Desktop 專案",
+		LangJapanese:           "Codex Desktop のプロジェクトを表示・選択",
+		LangSpanish:            "Ver y seleccionar proyectos de Codex Desktop",
+	},
+	MsgBuiltinCmdChat: {
+		LangEnglish:            "Browse, bind, or create Codex Desktop chats",
+		LangChinese:            "查看、绑定或新建 Codex Desktop 对话",
+		LangTraditionalChinese: "查看、綁定或新增 Codex Desktop 對話",
+		LangJapanese:           "Codex Desktop のチャットを表示・バインド・作成",
+		LangSpanish:            "Ver, vincular o crear chats de Codex Desktop",
+	},
 	MsgBuiltinCmdList: {
 		LangEnglish:            "List agent sessions",
 		LangChinese:            "列出 Agent 会话列表",
@@ -4497,7 +4797,11 @@ func (i *I18n) T(key MsgKey) string {
 	i.mu.RLock()
 	lang := i.currentLang()
 	i.mu.RUnlock()
-	if msg, ok := messages[key]; ok {
+	msg, ok := messages[key]
+	if !ok {
+		msg, ok = codexDesktopMessages[key]
+	}
+	if ok {
 		if translated, ok := msg[lang]; ok {
 			return translated
 		}

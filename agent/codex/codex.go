@@ -38,7 +38,7 @@ type Agent struct {
 	model           string
 	reasoningEffort string
 	mode            string // "suggest" | "auto-edit" | "full-auto" | "yolo"
-	backend         string // "exec" | "app_server"
+	backend         string // "exec" | "app_server" | "desktop"
 	appServerURL    string
 	codexHome       string
 	systemPrompt    string
@@ -71,8 +71,10 @@ func New(opts map[string]any) (core.Agent, error) {
 
 	cmd, cliExtraArgs := core.ParseCmdOpts(opts, "codex")
 
-	if _, err := exec.LookPath(cmd); err != nil {
-		return nil, fmt.Errorf("codex: %q CLI not found in PATH, install with: npm install -g @openai/codex", cmd)
+	if backend != "desktop" {
+		if _, err := exec.LookPath(cmd); err != nil {
+			return nil, fmt.Errorf("codex: %q CLI not found in PATH, install with: npm install -g @openai/codex", cmd)
+		}
 	}
 
 	// Parse project-level env from opts["env"] (set via [projects.agent.options.env] in config.toml).
@@ -113,6 +115,8 @@ func normalizeBackend(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "app-server", "app_server", "appserver", "ws":
 		return "app_server"
+	case "desktop", "codex-desktop", "desktop-ui", "desktop_ui":
+		return "desktop"
 	default:
 		return "exec"
 	}
@@ -502,11 +506,39 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 	if backend == "app_server" {
 		return newAppServerSession(ctx, appServerURL, workDir, model, reasoningEffort, mode, sessionID, baseURL, provName, extraEnv, codexHome, systemPrompt, appendPrompt)
 	}
+	if backend == "desktop" {
+		return newDesktopSession(ctx, workDir, sessionID, codexHome)
+	}
 	if codexHome != "" {
 		extraEnv = append(extraEnv, "CODEX_HOME="+codexHome)
 	}
 
 	return newCodexSession(ctx, cliBin, cliExtraArgs, workDir, model, reasoningEffort, mode, sessionID, baseURL, extraEnv, provName, systemPrompt, appendPrompt)
+}
+
+func (a *Agent) ShouldObserveBoundChat() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.backend == "desktop"
+}
+
+// ValidateSessionID prevents persisted cc-connect sessions created by the
+// exec/app-server backends, or by another project, from being resumed through
+// the Desktop controller. Other backends keep their historical behaviour.
+func (a *Agent) ValidateSessionID(ctx context.Context, sessionID string) bool {
+	a.mu.RLock()
+	backend := a.backend
+	codexHome := a.codexHome
+	workDir := a.workDir
+	a.mu.RUnlock()
+	if backend != "desktop" {
+		return true
+	}
+	record, err := newCodexDesktopThreadStore(codexHome).Lookup(ctx, sessionID)
+	if err != nil {
+		return false
+	}
+	return normalizeDesktopRoot(record.RootPath) == normalizeDesktopRoot(workDir)
 }
 
 func (a *Agent) ListSessions(_ context.Context) ([]core.AgentSessionInfo, error) {

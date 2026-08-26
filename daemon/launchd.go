@@ -163,10 +163,9 @@ func (*launchdManager) Status() (*Status, error) {
 	st := &Status{Platform: "launchd"}
 
 	plistPath := launchdPlistPath()
-	if _, err := os.Stat(plistPath); err != nil {
-		return st, nil
+	if _, err := os.Stat(plistPath); err == nil {
+		st.Installed = true
 	}
-	st.Installed = true
 
 	_, _, out, ok := loadedLaunchdTarget()
 	if !ok {
@@ -350,4 +349,3 @@ func buildPlist(cfg Config) string {
 </plist>
 `, launchdLabel, xmlEscape(cfg.BinaryPath), xmlEscape(cfg.WorkDir), xmlEscape(cfg.LogFile), cfg.LogMaxSize, cfg.LogMaxBackups, xmlEscape(envPATH), envExtra)
 }
-

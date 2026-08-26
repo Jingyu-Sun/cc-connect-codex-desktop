@@ -355,6 +355,23 @@ type Agent interface {
 	Stop() error
 }
 
+// ProjectChatProvider is an optional capability for agents whose first-party
+// UI groups chats into projects. It lets messaging-platform users browse the
+// same project/chat hierarchy instead of exposing cc-connect workspace/session
+// terminology. Implementations must keep these methods read-only.
+type ProjectChatProvider interface {
+	ListProjects(ctx context.Context) ([]AgentProjectInfo, error)
+	ListProjectChats(ctx context.Context, rootPath string) ([]AgentChatInfo, error)
+}
+
+// BoundChatObserver is an optional capability for agents that can receive
+// first-party UI activity after a chat is bound, even before the messaging
+// user sends another message. Core eagerly starts an unsolicited-event reader
+// only for agents that opt in.
+type BoundChatObserver interface {
+	ShouldObserveBoundChat() bool
+}
+
 // AgentSession represents a running interactive agent session with a persistent process.
 type AgentSession interface {
 	// Send sends a user message (with optional images and files) to the running

@@ -70,6 +70,23 @@ func TestNormalizeAppServerURL_EmptyKeepsWebSocketDefault(t *testing.T) {
 	}
 }
 
+func TestNormalizeBackendDesktopAliases(t *testing.T) {
+	for _, raw := range []string{"desktop", "codex-desktop", "desktop_ui"} {
+		if got := normalizeBackend(raw); got != "desktop" {
+			t.Fatalf("normalizeBackend(%q) = %q, want desktop", raw, got)
+		}
+	}
+}
+
+func TestShouldObserveBoundChatOnlyForDesktopBackend(t *testing.T) {
+	if !(&Agent{backend: "desktop"}).ShouldObserveBoundChat() {
+		t.Fatal("desktop backend must observe bound chats")
+	}
+	if (&Agent{backend: "app_server"}).ShouldObserveBoundChat() {
+		t.Fatal("app_server backend must not eagerly observe bound chats")
+	}
+}
+
 func TestWorkspaceAgentOptions_PreservesStdIOAppServerURL(t *testing.T) {
 	a := &Agent{
 		backend:      "app_server",

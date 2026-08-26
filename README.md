@@ -1,3 +1,375 @@
+# cc-connect：Codex Desktop + 飞书增强版
+
+这个分支让飞书手机客户端可以按照 Codex Desktop 的“项目 / 对话”结构浏览并继续本机任务：
+
+- `/project list` 读取 Codex Desktop 左侧边栏中的项目，不扫描 `base_dir` 猜测项目。
+- `/chat list` 显示所选项目的全部 Desktop 对话，按最近更新时间排序并分页。
+- `/chat bind` 绑定已有对话；普通飞书消息通过 Codex Desktop 本地 IPC 继续同一对话。
+- `/chat new` 在所选项目中新建 Desktop 对话。
+- Codex Desktop 产生的新回复会继续推送到飞书，服务重启后会恢复已绑定对话的监听。
+
+既有对话不会被转换成 Codex Remote 对话，也不会因为手机发送消息而创建额外的远程对话。
+
+> 当前 Desktop 控制后端仅支持 macOS。下文专门描述 `Codex Desktop + 飞书` 的安装和使用；原版 cc-connect 的通用介绍保留在文末。
+
+## 工作原理与边界
+
+项目和对话信息来自 `~/.codex/state_5.sqlite`。程序只把 Codex Desktop 可见的顶层用户对话映射到飞书，并排除子代理、批处理和内部执行线程。
+
+继续已有对话时，cc-connect 会通过 `codex://threads/<id>` 让 Desktop 挂载目标对话，再把消息发送给 Desktop 的本地 IPC follower 路由。cc-connect 不启动第二个 app-server，也不争夺对话写入权。回复通过增量读取该对话的 rollout 日志返回飞书，不会回放绑定之前的旧消息。
+
+`/chat new` 的第一条消息需要使用 Codex Desktop 的新建对话输入框；对话创建完成后，后续消息改走 IPC。深链接会让 Codex Desktop 切换到目标项目或对话，这是当前实现的预期行为。
+
+## 安装
+
+### 1. 准备环境
+
+需要：
+
+- macOS；
+- 已安装、登录并能正常使用的 Codex Desktop；
+- Go 1.25 或更高版本；
+- 一个已启用机器人能力的飞书企业自建应用；
+- 本仓库源码。
+
+如果从远程仓库重新安装：
+
+```bash
+git clone <本仓库地址> cc-connect
+cd cc-connect
+git checkout codex/feishu-desktop-control
+```
+
+### 2. 配置飞书应用
+
+在[飞书开放平台](https://open.feishu.cn/)完成以下设置：
+
+1. 创建企业自建应用并启用“机器人”能力。
+2. 申请至少以下权限：
+   - `contact:user.base:readonly`
+   - `im:message.group_at_msg:readonly`
+   - `im:message.p2p_msg:readonly`
+   - `im:message:send_as_bot`
+3. 在“事件与回调”中选择“使用长连接接收事件”。
+4. 订阅事件 `im.message.receive_v1`。
+5. 若启用交互卡片，订阅回调 `card.action.trigger`。
+6. 创建版本、发布应用，并确保自己的飞书账号位于应用可用范围内。
+
+记下“凭据与基础信息”中的 App ID 和 App Secret。不要把真实凭据提交到 Git。
+
+### 3. 构建并安装
+
+下面的构建只包含 Codex Agent、飞书平台和无 Web UI 版本：
+
+```bash
+make build-noweb \
+  VERSION=v1.5.0-codex-feishu.12 \
+  AGENTS=codex \
+  PLATFORMS_INCLUDE=feishu \
+  NO_WEB=1
+
+mkdir -p ~/.local/bin
+install -m 755 ./cc-connect ~/.local/bin/cc-connect-codex-feishu
+~/.local/bin/cc-connect-codex-feishu --version
+```
+
+### 4. 创建配置文件
+
+推荐把配置保存在 `~/.cc-connect/config.toml`：
+
+```bash
+mkdir -p ~/.cc-connect
+chmod 700 ~/.cc-connect
+```
+
+配置示例：
+
+```toml
+language = "zh"
+
+[[projects]]
+name = "codex"
+mode = "multi-workspace"
+base_dir = "/Users/你的用户名/Workspace"
+reset_on_idle_mins = 0
+
+# 只有需要 /shell、/show、/dir、/diff、/web、/restart、/upgrade
+# 等特权命令时才设置。建议使用 /whoami 获得自己的 open_id 后填写，
+# 不要在多人可访问的机器人中设置为 "*"。
+# admin_from = "ou_xxxxxxxxxxxxxxxx"
+
+[projects.agent]
+type = "codex"
+
+[projects.agent.options]
+backend = "desktop"
+mode = "suggest"
+
+[[projects.platforms]]
+type = "feishu"
+
+[projects.platforms.options]
+app_id = "cli_xxxxxxxxxxxxxxxx"
+app_secret = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+enable_feishu_card = true
+thread_isolation = true
+allow_from = "*"
+```
+
+然后限制凭据文件权限：
+
+```bash
+chmod 600 ~/.cc-connect/config.toml
+```
+
+说明：
+
+- `backend = "desktop"` 启用 Desktop 项目、对话和 IPC 控制。
+- `mode = "multi-workspace"` 是 `/project` 与 `/chat` 的前提。
+- `base_dir` 是多工作目录模式的基础目录；`/project list` 本身读取 Desktop 数据库，不靠扫描该目录生成列表。
+- `reset_on_idle_mins = 0` 防止用户长时间未发消息后自动换成新的 cc-connect 会话。
+- `thread_isolation = true` 让飞书群聊中的不同话题分别保存项目和对话绑定；私聊不受影响。
+- `allow_from = "*"` 允许所有能访问机器人的用户。个人部署可以先这样验证，之后建议改成 `/whoami` 返回的 open ID。
+- 不使用卡片时可设置 `enable_feishu_card = false`，此时不需要 `card.action.trigger`。
+
+### 5. 首次启动与 macOS 授权
+
+确保 Codex Desktop 已打开，然后前台启动：
+
+```bash
+~/.local/bin/cc-connect-codex-feishu \
+  --config ~/.cc-connect/config.toml \
+  --force
+```
+
+首次执行 `/chat new` 时，macOS 可能要求终端或 cc-connect 控制 Codex/ChatGPT。请在“系统设置 → 隐私与安全性”中允许相关的“辅助功能”和“自动化”权限。绑定已有对话并通过 IPC 发送消息不操作输入框。
+
+启动成功的日志应包含：
+
+```text
+multi-workspace mode enabled
+platform ready ... platform=feishu
+cc-connect is running
+connected to wss://msg-frontier.feishu.cn/...
+```
+
+### 6. 安装为后台服务（可选）
+
+前台验证成功后：
+
+```bash
+~/.local/bin/cc-connect-codex-feishu daemon install \
+  --config ~/.cc-connect/config.toml \
+  --force \
+  --no-capture-secrets
+
+~/.local/bin/cc-connect-codex-feishu daemon status
+~/.local/bin/cc-connect-codex-feishu daemon logs -f
+```
+
+常用服务操作：
+
+```bash
+~/.local/bin/cc-connect-codex-feishu daemon start
+~/.local/bin/cc-connect-codex-feishu daemon stop
+~/.local/bin/cc-connect-codex-feishu daemon restart
+~/.local/bin/cc-connect-codex-feishu daemon uninstall
+```
+
+## 推荐使用流程
+
+继续已有对话：
+
+```text
+/project list
+/project select ai-trader
+/chat list
+/chat bind 1
+请继续分析……
+```
+
+创建新对话：
+
+```text
+/project select ai-trader
+/chat new 新研究
+请开始分析……
+```
+
+项目和对话列表每页 20 条。使用 `/project list 2` 或 `/chat list 2` 查看下一页，也可以直接点击飞书卡片按钮。
+
+## 飞书中支持的全部命令
+
+命令支持无歧义前缀，例如 `/sw 2` 等同于 `/switch 2`。下面列出程序注册的全部内置命令；部分能力依赖 Agent、平台或可选配置。
+
+### Codex Desktop 项目与对话
+
+| 命令 | 作用 |
+| --- | --- |
+| `/project list [页码]` | 列出 Codex Desktop 左侧边栏项目，每页 20 个 |
+| `/project select <序号\|名称\|项目ID>` | 选择项目并把当前飞书私聊/话题绑定到该项目 |
+| `/project current` | 查看当前选择的项目 |
+| `/chat list [页码]` | 列出当前项目的全部 Desktop 对话，每页 20 条，最新优先 |
+| `/chat bind <序号\|对话ID\|标题>` | 绑定已有对话；兼容 `/chat bing`、`select` 和 `switch` |
+| `/chat new [标题]` | 准备新对话；下一条普通消息会在 Desktop 中创建并发送 |
+| `/chat current` | 查看当前绑定对话，或查看新对话是否仍在等待首条消息 |
+
+### 通用对话与会话
+
+这里的“会话”是 cc-connect 的兼容层概念，不等同于 Codex Desktop 左侧边栏的“对话”。使用 Desktop 后端时，优先使用 `/project` 和 `/chat`。
+
+| 命令 | 作用 |
+| --- | --- |
+| `/new [名称]` | 新建 cc-connect 会话 |
+| `/list` | 列出 Agent 会话 |
+| `/search <关键词>` | 按名称或 ID 搜索会话 |
+| `/switch <序号>` | 切换 `/list` 中的会话 |
+| `/delete <序号\|列表\|范围>` | 删除会话，例如 `/delete 1,3-5,8` |
+| `/name [序号] <名称>` | 命名当前或指定会话 |
+| `/current` | 查看当前活跃会话 |
+| `/history [n]` | 查看 cc-connect 保存的最近 n 条消息，默认 10 条；不是 Desktop 全量历史 |
+| `/stop` | 停止当前执行，但保留会话供后续继续 |
+| `/cancel` | 停止当前执行并重置为新会话 |
+| `/compress` | 请求 Agent 压缩当前上下文，别名 `/compact` |
+| `/ps <补充消息>` | 当前任务执行期间补发一条消息；空闲时不可用 |
+
+### 模型、权限与显示
+
+| 命令 | 作用 |
+| --- | --- |
+| `/model`、`/model switch <序号\|名称>` | 查看或切换模型 |
+| `/reasoning [序号\|级别]` | 查看或切换推理强度 |
+| `/mode [名称]` | 查看或切换 Agent 权限模式 |
+| `/provider [list\|add\|remove\|switch\|current\|clear]` | 管理 API Provider |
+| `/allow <工具名>` | 预授权工具，在下次 Agent 会话生效 |
+| `/quiet [full\|compact\|quiet]` | 切换飞书中的进度消息显示模式 |
+| `/lang [en\|zh\|zh-TW\|ja\|es\|auto]` | 查看或切换机器人语言 |
+| `/tts [always\|voice_only]` | 查看或切换语音合成模式；需要先配置 TTS |
+
+Desktop IPC 对话的模型、推理强度和权限最终由 Codex Desktop 持有。对已经绑定的 Desktop 对话，建议直接在 Desktop 中设置这些选项。
+
+### 自动化、记忆与扩展
+
+| 命令 | 作用 |
+| --- | --- |
+| `/cron add <分> <时> <日> <月> <周> <任务>` | 新建周期任务 |
+| `/cron addexec <分> <时> <日> <月> <周> <Shell命令>` | 新建周期 Shell 任务；需要管理员权限 |
+| `/cron list` | 列出周期任务 |
+| `/cron exec <id>` | 立即运行任务 |
+| `/cron del <id>` | 删除任务 |
+| `/cron enable <id>`、`/cron disable <id>` | 启用或禁用任务 |
+| `/cron mute <id>`、`/cron unmute <id>` | 静音或恢复任务通知 |
+| `/cron setup` | 将 cc-connect 自动化说明写入 Agent 记忆 |
+| `/timer add <延迟\|时间> <任务>` | 新建一次性定时任务，例如 `/timer add 2h 检查状态` |
+| `/timer addexec <延迟\|时间> <Shell命令>` | 新建一次性 Shell 任务 |
+| `/timer list` | 列出一次性定时任务 |
+| `/timer del <id>` | 删除一次性定时任务 |
+| `/timer mute <id>`、`/timer unmute <id>` | 静音或恢复定时任务通知 |
+| `/heartbeat [status\|pause\|resume\|run]` | 查看、暂停、恢复或立即触发心跳 |
+| `/heartbeat interval <分钟>` | 修改心跳间隔 |
+| `/memory` | 查看项目记忆 |
+| `/memory add <内容>` | 添加项目记忆 |
+| `/memory global`、`/memory global add <内容>` | 查看或添加全局记忆 |
+| `/commands`、`/commands list` | 列出自定义命令 |
+| `/commands add <名称> <Prompt>` | 添加 Prompt 型自定义命令 |
+| `/commands addexec [--work-dir <目录>] <名称> <Shell命令>` | 添加 Shell 型自定义命令；需要管理员权限 |
+| `/commands del <名称>` | 删除自定义命令 |
+| `/alias`、`/alias list` | 列出命令别名 |
+| `/alias add <触发词> <命令>` | 添加别名，例如 `/alias add 帮助 /help` |
+| `/alias del <触发词>` | 删除别名 |
+| `/skills` | 列出从 `SKILL.md` 自动发现的 Skills |
+| `/<skill名称> [参数]` | 调用已发现的 Skill |
+
+### 工作目录、本机工具与中继
+
+带“管理员”的命令要求在 `[[projects]]` 下配置 `admin_from`。这些命令能读取文件、执行程序或改变服务状态，只应开放给可信用户。
+
+| 命令 | 作用 |
+| --- | --- |
+| `/workspace` | 查看当前底层工作区绑定 |
+| `/workspace bind <名称>` | 绑定 `base_dir` 下的工作区 |
+| `/workspace route <绝对路径>` | 直接绑定本地目录 |
+| `/workspace init <Git地址\|目录>` | 克隆仓库并绑定；本地目录需启用相应配置 |
+| `/workspace unbind`、`/workspace list` | 解除绑定或列出绑定 |
+| `/workspace shared ...` | 管理跨项目共享工作区绑定 |
+| `/dir [路径\|序号\|-\|reset]` | 查看或切换 Agent 工作目录；管理员 |
+| `/show <路径[:行号或范围]>` | 查看文件、目录或代码片段；管理员 |
+| `/diff [路径]` | 查看当前工作目录的 Git diff；管理员 |
+| `/shell [--timeout <秒>] <命令>` | 执行 Shell 命令；管理员；快捷方式为 `!命令` |
+| `/bind [项目名\|remove]` | 管理群聊中的跨项目机器人中继 |
+
+### 状态、配置与维护
+
+| 命令 | 作用 |
+| --- | --- |
+| `/status` | 查看项目、平台、用户、工作目录和会话状态 |
+| `/usage` | 查看账号或模型额度，别名 `/quota` |
+| `/whoami` | 查看自己的飞书 open ID，别名 `/myid` |
+| `/config` | 查看可热更新的显示配置 |
+| `/config get <key>` | 读取运行时配置项 |
+| `/config set <key> <value>` | 修改运行时配置项 |
+| `/config reload` | 重新载入配置文件 |
+| `/doctor` | 执行系统诊断 |
+| `/web [status\|setup]` | 查看或配置 Web UI；管理员；无 Web 构建不可用 |
+| `/upgrade` | 检查并执行程序升级；管理员 |
+| `/restart` | 重启 cc-connect 服务；管理员 |
+| `/version` | 显示当前版本 |
+| `/help` | 显示内置帮助 |
+
+## 本机 CLI 常用命令
+
+```bash
+# 查看完整 CLI 帮助
+cc-connect --help
+
+# 启动
+cc-connect --config ~/.cc-connect/config.toml --force
+
+# 飞书凭据配置
+cc-connect feishu setup --project codex
+cc-connect feishu bind --project codex --app '<app_id>:<app_secret>'
+
+# 服务管理
+cc-connect daemon install --config ~/.cc-connect/config.toml
+cc-connect daemon status
+cc-connect daemon logs -f
+cc-connect daemon restart
+cc-connect daemon uninstall
+
+# 会话与定时任务
+cc-connect sessions list
+cc-connect sessions show <id> -n 20
+cc-connect cron list
+
+# 配置与诊断
+cc-connect config path
+cc-connect config format --config ~/.cc-connect/config.toml
+cc-connect doctor --config ~/.cc-connect/config.toml
+```
+
+## 排错
+
+- `/project list` 没有项目：确认 Codex Desktop 至少打开过一个项目，并检查 `~/.codex/state_5.sqlite` 是否存在。
+- `/chat list` 没有对话：先执行 `/project select <项目>`；列表只包含 Desktop 可见的顶层用户对话。
+- `connect to Codex Desktop IPC`：确认 Codex Desktop 正在运行，并检查 `~/.codex/ipc/ipc.sock`。
+- `no-client-found`：Desktop 尚未挂载目标对话；程序会重新打开对话并安全重试一次。
+- `/chat new` 报 `composer was not ready`：确认 Desktop 已登录、存在可见窗口、没有模态框遮挡，并授予辅助功能/自动化权限。
+- 飞书没有任何回复：检查应用已发布、可用范围正确、事件 `im.message.receive_v1` 已使用长连接订阅，并查看 `daemon logs -f`。
+- 卡片能显示但按钮无响应：订阅 `card.action.trigger`，或设置 `enable_feishu_card = false`。
+
+## 安全说明
+
+- `~/.cc-connect/config.toml` 包含 App Secret，应保持 `0600` 权限且不得提交。
+- Desktop IPC 和 Codex 数据库只在本机访问；不要把 IPC socket 暴露到网络。
+- `admin_from = "*"` 会把本机 Shell 和文件访问能力开放给所有允许用户。除单人测试外不要这样设置。
+- 本功能使用 Codex Desktop 的本地私有 IPC 协议。Desktop 升级如果改变协议，cc-connect 会返回明确错误，不会自动退回 CLI 重发到另一条对话。
+
+---
+
+## Upstream cc-connect README
+
+以下为上游项目的通用说明。
+
 <p align="center">
   <img src="./docs/images/banner.svg" alt="CC-Connect Banner" width="800"/>
 </p>

@@ -1364,6 +1364,93 @@ func TestCUJ_B8_HistoryShowsConversation(t *testing.T) {
 	}
 }
 
+// CUJ-B13 · A phone user can select a Codex Desktop project, browse every
+// newest-first chat page, bind a desktop chat, continue it, and create a new
+// chat without seeing workspace/session terminology.
+func TestCUJ_B13_ProjectChatPhoneControl(t *testing.T) {
+	baseDir := t.TempDir()
+	root := filepath.Join(baseDir, "ai-trader")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatalf("create project root: %v", err)
+	}
+	agent, _ := newProjectChatTestData(root, 25)
+	platform := &stubPlatformEngine{n: "test"}
+	storeDir := t.TempDir()
+	engine := NewEngine("codex-feishu-test", agent, []Platform{platform}, filepath.Join(storeDir, "sessions.json"), LangChinese)
+	engine.SetMultiWorkspace(baseDir, filepath.Join(storeDir, "bindings.json"))
+	defer engine.Stop()
+
+	messageID := 0
+	send := func(content string) string {
+		t.Helper()
+		platform.clearSent()
+		messageID++
+		engine.ReceiveMessage(platform, &Message{
+			SessionKey: "test:channel:user",
+			ChannelKey: "channel",
+			Platform:   "test",
+			MessageID:  fmt.Sprintf("project-chat-%d", messageID),
+			UserID:     "user",
+			UserName:   "Phone User",
+			Content:    content,
+			ReplyCtx:   "reply-context",
+		})
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if sent := platform.getSent(); len(sent) > 0 {
+				return sent[len(sent)-1]
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("no user-visible reply for %q", content)
+		return ""
+	}
+
+	if got := send("/project list"); !strings.Contains(got, "ai-trader") || !strings.Contains(got, "25 个对话") {
+		t.Fatalf("project list did not match Desktop hierarchy: %q", got)
+	}
+	if got := send("/project select 1"); !strings.Contains(got, "已选择项目") {
+		t.Fatalf("project selection was not acknowledged: %q", got)
+	}
+
+	// Install the mocked external agent at the selected workspace boundary;
+	// Engine and SessionManager remain real throughout the journey.
+	workspace := engine.workspacePool.GetOrCreate(normalizeWorkspacePath(root))
+	workspace.mu.Lock()
+	workspace.agent = agent
+	workspace.sessions = NewSessionManager(filepath.Join(storeDir, "workspace-sessions.json"))
+	workspace.mu.Unlock()
+
+	firstPage := send("/chat list")
+	if !strings.Contains(firstPage, "Conversation 01") || strings.Contains(firstPage, "Conversation 21") {
+		t.Fatalf("chat page 1 did not show the newest 20 chats: %q", firstPage)
+	}
+	secondPage := send("/chat list 2")
+	if !strings.Contains(secondPage, "Conversation 21") || !strings.Contains(secondPage, "第 2/2 页") {
+		t.Fatalf("chat page 2 did not expose remaining chats: %q", secondPage)
+	}
+
+	if got := send("/chat bind chat-01"); !strings.Contains(got, "已绑定对话") {
+		t.Fatalf("chat binding was not acknowledged: %q", got)
+	}
+	if got := send("Hello Codex"); !strings.Contains(got, "continued:Hello Codex") {
+		t.Fatalf("bound chat response did not return to phone: %q", got)
+	}
+	if got := agent.resumedID(); got != "chat-01" {
+		t.Fatalf("Codex backend resumed %q, want chat-01", got)
+	}
+
+	if got := send("/chat new Mobile idea"); !strings.Contains(got, "新对话") {
+		t.Fatalf("new chat was not prepared: %q", got)
+	}
+	if got := send("Start from phone"); !strings.Contains(got, "continued:Start from phone") {
+		t.Fatalf("new chat response did not return to phone: %q", got)
+	}
+	if got := agent.resumedID(); got != "" {
+		t.Fatalf("new chat unexpectedly resumed old id %q", got)
+	}
+}
+
 // CUJ-B10 · reset_on_idle: after staleness threshold, next message starts
 // a fresh session (already covered by TestHandleMessage_AutoResetOnIdle in
 // engine_test.go; we add a thin CUJ-level link).

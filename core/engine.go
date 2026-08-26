@@ -2411,6 +2411,7 @@ func (e *Engine) onPlatformReady(p Platform) {
 	}
 	slog.Info("platform ready", "project", e.name, "platform", p.Name())
 	e.initPlatformCapabilities(p)
+	go e.restoreBoundChatObservers(p)
 }
 
 func (e *Engine) markPlatformReady(p Platform) bool {
@@ -4554,9 +4555,30 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 
 	events := agentSession.Events()
 
+	// Desktop-style observers are expected to keep forwarding first-party UI
+	// activity even when the messaging user has been idle for longer than the
+	// normal workspace reaper timeout. Pin only agents that explicitly opt in;
+	// other adapters retain the existing idle-reaping behaviour.
+	workspacePinned := false
+	if workspaceDir != "" && e.workspacePool != nil {
+		state.mu.Lock()
+		observer, observesBoundChat := state.agent.(BoundChatObserver)
+		state.mu.Unlock()
+		if observesBoundChat && observer.ShouldObserveBoundChat() {
+			if ws := e.workspacePool.Get(workspaceDir); ws != nil {
+				ws.BeginTurn()
+				workspacePinned = true
+			}
+		}
+	}
+
 	var turnActive bool // true after first event, cleared on EventResult
 	defer func() {
-		if turnActive {
+		if workspacePinned {
+			if ws := e.workspacePool.Get(workspaceDir); ws != nil {
+				ws.EndTurn()
+			}
+		} else if turnActive {
 			if workspaceDir != "" && e.workspacePool != nil {
 				if ws := e.workspacePool.Get(workspaceDir); ws != nil {
 					ws.EndTurn()
@@ -4614,7 +4636,7 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 			// Mark workspace active on first event.
 			if !turnActive {
 				turnActive = true
-				if workspaceDir != "" && e.workspacePool != nil {
+				if !workspacePinned && workspaceDir != "" && e.workspacePool != nil {
 					if ws := e.workspacePool.Get(workspaceDir); ws != nil {
 						ws.BeginTurn()
 					}
@@ -4677,7 +4699,7 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				textParts = nil
 				toolsUsed = nil
 				turnActive = false
-				if workspaceDir != "" && e.workspacePool != nil {
+				if !workspacePinned && workspaceDir != "" && e.workspacePool != nil {
 					if ws := e.workspacePool.Get(workspaceDir); ws != nil {
 						ws.EndTurn()
 					}
@@ -6298,6 +6320,8 @@ var builtinCommands = []struct {
 	id    string
 }{
 	{[]string{"new"}, "new"},
+	{[]string{"project", "projects"}, "project"},
+	{[]string{"chat", "chats"}, "chat"},
 	{[]string{"list", "sessions"}, "list"},
 	{[]string{"switch"}, "switch"},
 	{[]string{"name", "rename"}, "name"},
@@ -6498,6 +6522,10 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 	switch cmdID {
 	case "new":
 		e.cmdNew(p, msg, args)
+	case "project":
+		e.cmdProject(p, msg, args)
+	case "chat":
+		e.cmdChat(p, msg, args)
 	case "list":
 		e.cmdList(p, msg, args)
 	case "switch":
@@ -9301,6 +9329,8 @@ func helpCardGroups() []helpCardGroup {
 			key:      "session",
 			titleKey: MsgHelpSessionSection,
 			items: []helpCardItem{
+				{command: "/project", action: "cmd:/project list"},
+				{command: "/chat", action: "cmd:/chat list"},
 				{command: "/new", action: "act:/new"},
 				{command: "/cancel", action: "cmd:/cancel"},
 				{command: "/list", action: "nav:/list"},
@@ -11967,6 +11997,32 @@ func (e *Engine) handleCardNav(action string, sessionKey string) *Card {
 			}
 		}
 		return e.renderListCardSafe(sessionKey, page)
+	case "/project":
+		fields := strings.Fields(args)
+		page := 1
+		if len(fields) > 1 && fields[0] == "list" {
+			if n, err := strconv.Atoi(fields[1]); err == nil && n > 0 {
+				page = n
+			}
+		}
+		card, err := e.renderProjectListCard(sessionKey, page)
+		if err != nil {
+			return e.simpleCard(e.i18n.T(MsgProjectCardTitle), "red", err.Error())
+		}
+		return card
+	case "/chat":
+		fields := strings.Fields(args)
+		page := 1
+		if len(fields) > 1 && fields[0] == "list" {
+			if n, err := strconv.Atoi(fields[1]); err == nil && n > 0 {
+				page = n
+			}
+		}
+		card, err := e.renderChatListCard(sessionKey, page)
+		if err != nil {
+			return e.simpleCard(e.i18n.T(MsgChatCardTitle), "red", err.Error())
+		}
+		return card
 	case "/dir":
 		page := 1
 		if args != "" {

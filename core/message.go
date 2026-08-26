@@ -511,3 +511,27 @@ type AgentSessionInfo struct {
 	ModifiedAt   time.Time
 	GitBranch    string
 }
+
+// AgentProjectInfo describes a user-visible project reported by an agent
+// backend. RootPath is the local directory used to route future messages.
+// ID is backend-owned and may be synthetic when the backend has no persisted
+// project identifier yet.
+type AgentProjectInfo struct {
+	ID         string
+	Name       string
+	RootPath   string
+	ChatCount  int
+	ModifiedAt time.Time
+}
+
+// AgentChatInfo describes a user-visible chat within an AgentProjectInfo.
+// Backends should exclude implementation-only work such as subagent and batch
+// execution threads so this list matches their first-party desktop UI.
+type AgentChatInfo struct {
+	ID         string
+	ProjectID  string
+	Title      string
+	RootPath   string
+	CreatedAt  time.Time
+	ModifiedAt time.Time
+}
