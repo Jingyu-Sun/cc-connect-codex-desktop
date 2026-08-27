@@ -14,6 +14,8 @@ import (
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 )
 
+const feishuCardInputMaxLength = 1000
+
 func plainText(content string) map[string]any {
 	return map[string]any{"tag": "plain_text", "content": content}
 }
@@ -320,7 +322,7 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 				"placeholder": plainText(e.Placeholder),
 			}
 			if e.MaxLength > 0 {
-				input["max_length"] = e.MaxLength
+				input["max_length"] = min(e.MaxLength, feishuCardInputMaxLength)
 			}
 			if e.Disabled {
 				input["disabled"] = true

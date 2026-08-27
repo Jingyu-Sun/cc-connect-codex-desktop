@@ -221,6 +221,7 @@ func TestRenderCardMap_ChatMessageInputUsesFormSubmit(t *testing.T) {
 	for _, want := range []string{
 		`"tag":"form"`, `"tag":"input"`, `"name":"chat_message"`,
 		`"name":"chat_message_submit"`, `"form_action_type":"submit"`,
+		`"max_length":1000`,
 		`"action":"submit:/chat message"`, `"session_key":"feishu:oc_chat:ou_user"`,
 	} {
 		if !strings.Contains(rendered, want) {
@@ -229,6 +230,9 @@ func TestRenderCardMap_ChatMessageInputUsesFormSubmit(t *testing.T) {
 	}
 	if strings.Contains(rendered, `"action_type":"form_submit"`) {
 		t.Fatalf("rendered chat form uses obsolete form submit field: %s", rendered)
+	}
+	if strings.Contains(rendered, `"max_length":4000`) {
+		t.Fatalf("rendered chat form exceeds Feishu's input length limit: %s", rendered)
 	}
 }
 
