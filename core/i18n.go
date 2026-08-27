@@ -763,11 +763,11 @@ var codexDesktopMessages = map[MsgKey]map[Language]string{
 		LangSpanish:            "%s **%s** · %d chats · %s\n`%s`",
 	},
 	MsgChatUsage: {
-		LangEnglish:            "Usage: `/chat list [page] | bind <number|id|title> | new [title] | current`",
-		LangChinese:            "用法：`/chat list [页码] | bind <序号|ID|标题> | new [标题] | current`",
-		LangTraditionalChinese: "用法：`/chat list [頁碼] | bind <序號|ID|標題> | new [標題] | current`",
-		LangJapanese:           "使い方：`/chat list [ページ] | bind <番号|ID|タイトル> | new [タイトル] | current`",
-		LangSpanish:            "Uso: `/chat list [página] | bind <número|id|título> | new [título] | current`",
+		LangEnglish:            "Usage: `/chat list [page] | bind <number|id|title> | new [title] | current | history [page|latest] | refresh`",
+		LangChinese:            "用法：`/chat list [页码] | bind <序号|ID|标题> | new [标题] | current | history [页码|latest] | refresh`",
+		LangTraditionalChinese: "用法：`/chat list [頁碼] | bind <序號|ID|標題> | new [標題] | current | history [頁碼|latest] | refresh`",
+		LangJapanese:           "使い方：`/chat list [ページ] | bind <番号|ID|タイトル> | new [タイトル] | current | history [ページ|latest] | refresh`",
+		LangSpanish:            "Uso: `/chat list [página] | bind <número|id|título> | new [título] | current | history [página|latest] | refresh`",
 	},
 	MsgChatNoProject: {
 		LangEnglish:            "No project is selected. Use `/project list`, then `/project select <project>`.",
@@ -881,6 +881,83 @@ var codexDesktopMessages = map[MsgKey]map[Language]string{
 		LangJapanese:           "新しいチャット",
 		LangSpanish:            "Nuevo chat",
 	},
+	MsgChatHistoryUsage: {
+		LangEnglish:            "Usage: `/chat history [page|latest]` or `/chat refresh`",
+		LangChinese:            "用法：`/chat history [页码|latest]` 或 `/chat refresh`",
+		LangTraditionalChinese: "用法：`/chat history [頁碼|latest]` 或 `/chat refresh`",
+		LangJapanese:           "使い方：`/chat history [ページ|latest]` または `/chat refresh`",
+		LangSpanish:            "Uso: `/chat history [página|latest]` o `/chat refresh`",
+	},
+	MsgChatHistoryNotSupported: {
+		LangEnglish:            "This agent cannot browse first-party chat history.",
+		LangChinese:            "当前 Agent 不支持浏览 Codex 对话记录。",
+		LangTraditionalChinese: "目前 Agent 不支援瀏覽 Codex 對話記錄。",
+		LangJapanese:           "この Agent は Codex チャット履歴の閲覧に対応していません。",
+		LangSpanish:            "Este agente no permite explorar el historial de Codex.",
+	},
+	MsgChatHistoryNoBound: {
+		LangEnglish:            "No existing chat is bound. Use `/chat list` first.",
+		LangChinese:            "当前没有绑定已有对话，请先使用 `/chat list`。",
+		LangTraditionalChinese: "目前沒有綁定既有對話，請先使用 `/chat list`。",
+		LangJapanese:           "既存のチャットがバインドされていません。先に `/chat list` を使用してください。",
+		LangSpanish:            "No hay un chat existente vinculado. Usa primero `/chat list`.",
+	},
+	MsgChatHistoryEmpty: {
+		LangEnglish:            "This chat has no visible user or Codex messages yet.",
+		LangChinese:            "这个对话还没有可显示的用户或 Codex 消息。",
+		LangTraditionalChinese: "這個對話還沒有可顯示的使用者或 Codex 訊息。",
+		LangJapanese:           "このチャットには表示できるユーザーまたは Codex メッセージがまだありません。",
+		LangSpanish:            "Este chat aún no tiene mensajes visibles del usuario o de Codex.",
+	},
+	MsgChatHistoryTitle: {
+		LangEnglish:            "%s · history · %s",
+		LangChinese:            "%s · 对话记录 · %s",
+		LangTraditionalChinese: "%s · 對話記錄 · %s",
+		LangJapanese:           "%s · 履歴 · %s",
+		LangSpanish:            "%s · historial · %s",
+	},
+	MsgChatHistoryCardTitle: {
+		LangEnglish:            "Codex chat history",
+		LangChinese:            "Codex 对话记录",
+		LangTraditionalChinese: "Codex 對話記錄",
+		LangJapanese:           "Codex チャット履歴",
+		LangSpanish:            "Historial de Codex",
+	},
+	MsgChatHistoryUser: {
+		LangEnglish: "You", LangChinese: "你", LangTraditionalChinese: "你", LangJapanese: "あなた", LangSpanish: "Tú",
+	},
+	MsgChatHistoryAssistant: {
+		LangEnglish: "Codex", LangChinese: "Codex", LangTraditionalChinese: "Codex", LangJapanese: "Codex", LangSpanish: "Codex",
+	},
+	MsgChatHistoryRunning: {
+		LangEnglish: "processing", LangChinese: "处理中", LangTraditionalChinese: "處理中", LangJapanese: "処理中", LangSpanish: "procesando",
+	},
+	MsgChatHistoryIdle: {
+		LangEnglish: "idle", LangChinese: "空闲", LangTraditionalChinese: "閒置", LangJapanese: "待機中", LangSpanish: "inactivo",
+	},
+	MsgChatHistoryMeta: {
+		LangEnglish:            "%d visible messages · %s · refreshed %s",
+		LangChinese:            "%d 条可见消息 · %s · 刷新于 %s",
+		LangTraditionalChinese: "%d 則可見訊息 · %s · 更新於 %s",
+		LangJapanese:           "%d 件の表示メッセージ · %s · 更新 %s",
+		LangSpanish:            "%d mensajes visibles · %s · actualizado %s",
+	},
+	MsgChatHistoryRefreshButton: {
+		LangEnglish: "Refresh", LangChinese: "刷新", LangTraditionalChinese: "重新整理", LangJapanese: "更新", LangSpanish: "Actualizar",
+	},
+	MsgChatHistoryLatestButton: {
+		LangEnglish: "Latest page", LangChinese: "最新页", LangTraditionalChinese: "最新頁", LangJapanese: "最新ページ", LangSpanish: "Última página",
+	},
+	MsgChatHistoryChatsButton: {
+		LangEnglish: "Chat list", LangChinese: "对话列表", LangTraditionalChinese: "對話列表", LangJapanese: "チャット一覧", LangSpanish: "Lista de chats",
+	},
+	MsgChatHistoryPageHint: {
+		LangEnglish:            "Use `/chat history <page>` to jump to a page. Refresh keeps the current page; Latest page jumps to new messages.",
+		LangChinese:            "使用 `/chat history <页码>` 跳转。刷新会停留在当前页；“最新页”会跳到新增消息。",
+		LangTraditionalChinese: "使用 `/chat history <頁碼>` 跳轉。重新整理會停留在目前頁；「最新頁」會跳到新增訊息。",
+		LangJapanese:           "`/chat history <ページ>` で移動できます。更新は現在ページを維持し、「最新ページ」は新しいメッセージへ移動します。",
+		LangSpanish:            "Usa `/chat history <página>` para saltar. Actualizar conserva la página; Última página muestra los mensajes nuevos.",
+	},
 }
 
 const (
@@ -955,6 +1032,21 @@ const (
 	MsgChatCardTitleProject       MsgKey = "chat_card_title_project"
 	MsgChatCardItem               MsgKey = "chat_card_item"
 	MsgChatNewButton              MsgKey = "chat_new_button"
+	MsgChatHistoryUsage           MsgKey = "chat_history_usage"
+	MsgChatHistoryNotSupported    MsgKey = "chat_history_not_supported"
+	MsgChatHistoryNoBound         MsgKey = "chat_history_no_bound"
+	MsgChatHistoryEmpty           MsgKey = "chat_history_empty"
+	MsgChatHistoryTitle           MsgKey = "chat_history_title"
+	MsgChatHistoryCardTitle       MsgKey = "chat_history_card_title"
+	MsgChatHistoryUser            MsgKey = "chat_history_user"
+	MsgChatHistoryAssistant       MsgKey = "chat_history_assistant"
+	MsgChatHistoryRunning         MsgKey = "chat_history_running"
+	MsgChatHistoryIdle            MsgKey = "chat_history_idle"
+	MsgChatHistoryMeta            MsgKey = "chat_history_meta"
+	MsgChatHistoryRefreshButton   MsgKey = "chat_history_refresh_button"
+	MsgChatHistoryLatestButton    MsgKey = "chat_history_latest_button"
+	MsgChatHistoryChatsButton     MsgKey = "chat_history_chats_button"
+	MsgChatHistoryPageHint        MsgKey = "chat_history_page_hint"
 
 	// Agent system-prompt tool sections (Issue #1655). These are appended
 	// to the agent's own system prompt by core/interfaces.go AgentSystemPromptForLang

@@ -50,6 +50,8 @@ type Agent struct {
 	configEnv       []string // env vars from [projects.agent.options.env] — persists across SetSessionEnv calls
 	sessionEnv      []string
 	mu              sync.RWMutex
+	historyMu       sync.Mutex
+	desktopHistory  map[string]*desktopHistoryCache
 }
 
 func New(opts map[string]any) (core.Agent, error) {
@@ -108,6 +110,7 @@ func New(opts map[string]any) (core.Agent, error) {
 		cliExtraArgs:    cliExtraArgs,
 		configEnv:       configEnv,
 		activeIdx:       -1,
+		desktopHistory:  make(map[string]*desktopHistoryCache),
 	}, nil
 }
 
@@ -517,9 +520,11 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 }
 
 func (a *Agent) ShouldObserveBoundChat() bool {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.backend == "desktop"
+	// Desktop chat history is read on demand from the append-only rollout log.
+	// A bound chat therefore does not need a permanent background observer;
+	// normal Feishu turns still open a short-lived Desktop session and wait for
+	// that turn's result.
+	return false
 }
 
 // ValidateSessionID prevents persisted cc-connect sessions created by the

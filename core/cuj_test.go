@@ -1451,6 +1451,77 @@ func TestCUJ_B13_ProjectChatPhoneControl(t *testing.T) {
 	}
 }
 
+// CUJ-B14 · After binding a Desktop chat, a phone user sees its latest
+// transcript page, can jump to an older page, refresh without losing that
+// page, and explicitly jump to newly appended messages.
+func TestCUJ_B14_ProjectChatPullHistory(t *testing.T) {
+	baseDir := t.TempDir()
+	root := filepath.Join(baseDir, "ai-trader")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatalf("create project root: %v", err)
+	}
+	agent, _ := newProjectChatTestData(root, 1)
+	for i := 1; i <= 14; i++ {
+		agent.history["chat-01"] = append(agent.history["chat-01"], HistoryEntry{
+			Role: "assistant", Content: fmt.Sprintf("desktop-history-%02d", i), Timestamp: time.Unix(int64(i), 0),
+		})
+	}
+	platform := &stubPlatformEngine{n: "test"}
+	storeDir := t.TempDir()
+	engine := NewEngine("codex-feishu-test", agent, []Platform{platform}, filepath.Join(storeDir, "sessions.json"), LangChinese)
+	engine.SetMultiWorkspace(baseDir, filepath.Join(storeDir, "bindings.json"))
+	defer engine.Stop()
+
+	messageID := 0
+	send := func(content string) string {
+		t.Helper()
+		platform.clearSent()
+		messageID++
+		engine.ReceiveMessage(platform, &Message{
+			SessionKey: "test:channel:user", ChannelKey: "channel", Platform: "test",
+			MessageID: fmt.Sprintf("history-%d", messageID), UserID: "user", Content: content, ReplyCtx: "reply-context",
+		})
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if sent := platform.getSent(); len(sent) > 0 {
+				return sent[len(sent)-1]
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("no reply for %q", content)
+		return ""
+	}
+
+	if got := send("/project select 1"); !strings.Contains(got, "已选择项目") {
+		t.Fatalf("project selection failed: %q", got)
+	}
+	workspace := engine.workspacePool.GetOrCreate(normalizeWorkspacePath(root))
+	workspace.mu.Lock()
+	workspace.agent = agent
+	workspace.sessions = NewSessionManager(filepath.Join(storeDir, "workspace-sessions.json"))
+	workspace.mu.Unlock()
+
+	if got := send("/chat bind chat-01"); !strings.Contains(got, "3/3") || !strings.Contains(got, "desktop-history-14") {
+		t.Fatalf("bind did not show latest history page: %q", got)
+	}
+	if got := send("/chat history 1"); !strings.Contains(got, "1/3") || !strings.Contains(got, "desktop-history-01") {
+		t.Fatalf("page jump failed: %q", got)
+	}
+	agent.mu.Lock()
+	for i := 15; i <= 19; i++ {
+		agent.history["chat-01"] = append(agent.history["chat-01"], HistoryEntry{
+			Role: "assistant", Content: fmt.Sprintf("desktop-history-%02d", i), Timestamp: time.Unix(int64(i), 0),
+		})
+	}
+	agent.mu.Unlock()
+	if got := send("/chat refresh"); !strings.Contains(got, "1/4") || strings.Contains(got, "desktop-history-19") {
+		t.Fatalf("refresh did not preserve the prior page: %q", got)
+	}
+	if got := send("/chat history latest"); !strings.Contains(got, "4/4") || !strings.Contains(got, "desktop-history-19") {
+		t.Fatalf("latest-page jump failed: %q", got)
+	}
+}
+
 // CUJ-B10 · reset_on_idle: after staleness threshold, next message starts
 // a fresh session (already covered by TestHandleMessage_AutoResetOnIdle in
 // engine_test.go; we add a thin CUJ-level link).

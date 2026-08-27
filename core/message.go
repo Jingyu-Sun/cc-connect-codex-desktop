@@ -503,6 +503,17 @@ type HistoryEntry struct {
 	Timestamp time.Time `json:"timestamp"`
 }
 
+// AgentChatHistoryPage is one page of a first-party project chat transcript.
+// Pages are numbered from the oldest page (1) to the latest page (TotalPages).
+type AgentChatHistoryPage struct {
+	Entries      []HistoryEntry
+	Page         int
+	TotalPages   int
+	TotalEntries int
+	Running      bool
+	UpdatedAt    time.Time
+}
+
 // AgentSessionInfo describes one session as reported by the agent backend.
 type AgentSessionInfo struct {
 	ID           string

@@ -14,6 +14,8 @@ import (
 type projectChatTestAgent struct {
 	projects []AgentProjectInfo
 	chats    map[string][]AgentChatInfo
+	history  map[string][]HistoryEntry
+	running  bool
 
 	mu          sync.Mutex
 	lastResume  string
@@ -82,6 +84,32 @@ func (a *projectChatTestAgent) ListProjects(_ context.Context) ([]AgentProjectIn
 
 func (a *projectChatTestAgent) ListProjectChats(_ context.Context, rootPath string) ([]AgentChatInfo, error) {
 	return append([]AgentChatInfo(nil), a.chats[rootPath]...), nil
+}
+
+func (a *projectChatTestAgent) GetProjectChatHistoryPage(_ context.Context, chatID string, page, pageSize int, _ bool) (AgentChatHistoryPage, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	entries := a.history[chatID]
+	totalPages := 0
+	if len(entries) > 0 {
+		totalPages = (len(entries) + pageSize - 1) / pageSize
+	}
+	if page <= 0 || page > totalPages {
+		page = totalPages
+	}
+	var selected []HistoryEntry
+	if page > 0 {
+		start := (page - 1) * pageSize
+		end := start + pageSize
+		if end > len(entries) {
+			end = len(entries)
+		}
+		selected = append(selected, entries[start:end]...)
+	}
+	return AgentChatHistoryPage{
+		Entries: selected, Page: page, TotalPages: totalPages,
+		TotalEntries: len(entries), Running: a.running, UpdatedAt: time.Unix(20_000, 0),
+	}, nil
 }
 
 func (a *projectChatTestAgent) Stop() error { return nil }
@@ -205,6 +233,70 @@ func TestProjectChatCardsExposeStableFeishuActionsAndPagination(t *testing.T) {
 	}
 }
 
+func TestChatHistoryCardRefreshKeepsPageAndLatestJumpsForward(t *testing.T) {
+	baseDir := t.TempDir()
+	root := filepath.Join(baseDir, "ai-trader")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatalf("create project root: %v", err)
+	}
+	agent, _ := newProjectChatTestData(root, 1)
+	for i := 1; i <= 14; i++ {
+		role := "user"
+		if i%2 == 0 {
+			role = "assistant"
+		}
+		agent.history["chat-01"] = append(agent.history["chat-01"], HistoryEntry{
+			Role: role, Content: fmt.Sprintf("history-%02d", i), Timestamp: time.Unix(int64(i), 0),
+		})
+	}
+	storeDir := t.TempDir()
+	engine := NewEngine("test", agent, nil, filepath.Join(storeDir, "sessions.json"), LangChinese)
+	engine.SetMultiWorkspace(baseDir, filepath.Join(storeDir, "bindings.json"))
+	defer engine.Stop()
+
+	sessionKey := "test:channel:user"
+	engine.workspaceBindings.Bind("project:test", "test:channel", "channel", root)
+	workspace := engine.workspacePool.GetOrCreate(normalizeWorkspacePath(root))
+	workspaceSessions := NewSessionManager(filepath.Join(storeDir, "workspace-sessions.json"))
+	workspaceSessions.SwitchToAgentSession(sessionKey, "chat-01", agent.Name(), "Conversation 01")
+	workspace.mu.Lock()
+	workspace.agent = agent
+	workspace.sessions = workspaceSessions
+	workspace.mu.Unlock()
+
+	latest, err := engine.renderChatHistoryCard(sessionKey, 0, true, "")
+	if err != nil {
+		t.Fatalf("render latest history: %v", err)
+	}
+	latestText := latest.RenderText()
+	if !strings.Contains(latestText, "3/3") || !strings.Contains(latestText, "history-14") || strings.Contains(latestText, "history-06") {
+		t.Fatalf("latest history page = %q", latestText)
+	}
+	values := cardButtonValues(latest)
+	if !stringSliceContains(values, "nav:/chat history 2") ||
+		!stringSliceContains(values, "nav:/chat refresh 3") ||
+		!stringSliceContains(values, "nav:/chat history latest") {
+		t.Fatalf("history card actions = %v", values)
+	}
+
+	agent.mu.Lock()
+	for i := 15; i <= 19; i++ {
+		agent.history["chat-01"] = append(agent.history["chat-01"], HistoryEntry{
+			Role: "assistant", Content: fmt.Sprintf("history-%02d", i), Timestamp: time.Unix(int64(i), 0),
+		})
+	}
+	agent.mu.Unlock()
+
+	refreshed := engine.handleCardNav("nav:/chat refresh 3", sessionKey)
+	if text := refreshed.RenderText(); !strings.Contains(text, "3/4") || strings.Contains(text, "history-19") {
+		t.Fatalf("refresh did not preserve numeric page: %q", text)
+	}
+	newLatest := engine.handleCardNav("nav:/chat history latest", sessionKey)
+	if text := newLatest.RenderText(); !strings.Contains(text, "4/4") || !strings.Contains(text, "history-19") {
+		t.Fatalf("latest action did not jump forward: %q", text)
+	}
+}
+
 func TestBoundChatObserverRestoresAfterRestartAndPinsWorkspace(t *testing.T) {
 	baseDir := t.TempDir()
 	root := filepath.Join(baseDir, "ai-trader")
@@ -303,7 +395,8 @@ func newProjectChatTestData(root string, count int) (*projectChatTestAgent, []Ag
 			ChatCount:  count,
 			ModifiedAt: chats[0].ModifiedAt,
 		}},
-		chats: map[string][]AgentChatInfo{root: chats},
+		chats:   map[string][]AgentChatInfo{root: chats},
+		history: make(map[string][]HistoryEntry),
 	}
 	return agent, chats
 }

@@ -364,6 +364,16 @@ type ProjectChatProvider interface {
 	ListProjectChats(ctx context.Context, rootPath string) ([]AgentChatInfo, error)
 }
 
+// ProjectChatHistoryProvider is an optional capability for browsing the
+// first-party transcript of a bound project chat. Page numbers are oldest
+// first; page <= 0 selects the latest page. When refresh is true, providers
+// should incorporate records appended since the previous read before paging.
+// This is intentionally pull-based so platforms can expose reliable manual
+// refresh controls without requiring a persistent observer connection.
+type ProjectChatHistoryProvider interface {
+	GetProjectChatHistoryPage(ctx context.Context, chatID string, page, pageSize int, refresh bool) (AgentChatHistoryPage, error)
+}
+
 // BoundChatObserver is an optional capability for agents that can receive
 // first-party UI activity after a chat is bound, even before the messaging
 // user sends another message. Core eagerly starts an unsolicited-event reader

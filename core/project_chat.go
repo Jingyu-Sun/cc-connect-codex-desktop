@@ -10,7 +10,10 @@ import (
 	"time"
 )
 
-const desktopControlPageSize = 20
+const (
+	desktopControlPageSize     = 20
+	desktopChatHistoryPageSize = 6
+)
 
 // restoreBoundChatObservers reattaches first-party chat watchers after a
 // daemon restart or messaging-platform reconnect. Only active sessions whose
@@ -202,7 +205,7 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 
 	subCmd := ""
 	if len(args) > 0 {
-		subCmd = matchSubCommand(args[0], []string{"list", "bind", "bing", "select", "switch", "new", "current"})
+		subCmd = matchSubCommand(args[0], []string{"list", "bind", "bing", "select", "switch", "new", "current", "history", "refresh"})
 		switch subCmd {
 		case "bing", "select", "switch":
 			subCmd = "bind"
@@ -243,6 +246,7 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 			return
 		}
 		e.cleanupInteractiveState(e.interactiveKeyForSessionKey(msg.SessionKey))
+		e.clearChatHistoryPage(msg.SessionKey)
 		session := sessions.SwitchToAgentSession(msg.SessionKey, chat.ID, agent.Name(), chat.Title)
 		if observer, ok := agent.(BoundChatObserver); ok && observer.ShouldObserveBoundChat() {
 			var agentOverride Agent
@@ -261,9 +265,19 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 			state.mu.Unlock()
 			e.startUnsolicitedReader(state, session, sessions, interactiveKey, project.RootPath)
 		}
-		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgChatBound, chat.Title, shortAgentID(chat.ID)))
+		boundNotice := e.i18n.Tf(MsgChatBound, chat.Title, shortAgentID(chat.ID))
+		if _, ok := agent.(ProjectChatHistoryProvider); ok {
+			card, historyErr := e.renderChatHistoryCard(msg.SessionKey, 0, true, boundNotice)
+			if historyErr == nil {
+				e.replyWithCard(p, msg.ReplyCtx, card)
+				return
+			}
+			slog.Warn("bound chat history unavailable", "chat_id", chat.ID, "error", historyErr)
+		}
+		e.reply(p, msg.ReplyCtx, boundNotice)
 	case "new":
 		e.cleanupInteractiveState(e.interactiveKeyForSessionKey(msg.SessionKey))
+		e.clearChatHistoryPage(msg.SessionKey)
 		name := strings.TrimSpace(strings.Join(args[1:], " "))
 		sessions.NewSession(msg.SessionKey, name)
 		if name == "" {
@@ -290,6 +304,31 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 			}
 		}
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgChatCurrent, active.GetName(), shortAgentID(activeID)))
+	case "history", "refresh":
+		if _, ok := agent.(ProjectChatHistoryProvider); !ok {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgChatHistoryNotSupported))
+			return
+		}
+		page := 0
+		if subCmd == "refresh" {
+			page = e.lastChatHistoryPage(msg.SessionKey)
+		}
+		if len(args) > 1 {
+			if strings.EqualFold(args[1], "latest") {
+				page = 0
+			} else if n, parseErr := strconv.Atoi(args[1]); parseErr == nil && n > 0 {
+				page = n
+			} else {
+				e.reply(p, msg.ReplyCtx, e.i18n.T(MsgChatHistoryUsage))
+				return
+			}
+		}
+		card, historyErr := e.renderChatHistoryCard(msg.SessionKey, page, subCmd == "refresh", "")
+		if historyErr != nil {
+			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, historyErr))
+			return
+		}
+		e.replyWithCard(p, msg.ReplyCtx, card)
 	default:
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgChatUsage))
 	}
@@ -479,6 +518,104 @@ func (e *Engine) renderChatListCard(sessionKey string, page int) (*Card, error) 
 		cb.Note(e.i18n.Tf(MsgChatPageHint, page, totalPages))
 	}
 	return cb.Build(), nil
+}
+
+func (e *Engine) renderChatHistoryCard(sessionKey string, requestedPage int, refresh bool, notice string) (*Card, error) {
+	agent, sessions := e.sessionContextForKey(sessionKey)
+	provider, ok := agent.(ProjectChatHistoryProvider)
+	if !ok {
+		return nil, fmt.Errorf("%s", e.i18n.T(MsgChatHistoryNotSupported))
+	}
+	active := sessions.GetOrCreateActive(sessionKey)
+	chatID := active.GetAgentSessionID()
+	if chatID == "" {
+		return nil, fmt.Errorf("%s", e.i18n.T(MsgChatHistoryNoBound))
+	}
+	page, err := provider.GetProjectChatHistoryPage(e.ctx, chatID, requestedPage, desktopChatHistoryPageSize, refresh)
+	if err != nil {
+		return nil, err
+	}
+	e.rememberChatHistoryPage(sessionKey, page.Page)
+
+	title := strings.TrimSpace(active.GetName())
+	if title == "" {
+		title = e.currentSessionDisplayName(agent, sessions, chatID)
+	}
+	pageLabel := fmt.Sprintf("%d/%d", page.Page, page.TotalPages)
+	if page.TotalPages == 0 {
+		pageLabel = "0/0"
+	}
+	cb := NewCard().Title(e.i18n.Tf(MsgChatHistoryTitle, truncateControlTitle(title), pageLabel), "turquoise")
+	if notice != "" {
+		cb.Markdown(notice).Divider()
+	}
+	if len(page.Entries) == 0 {
+		cb.Markdown(e.i18n.T(MsgChatHistoryEmpty))
+	} else {
+		maxLen := e.historyEntryMaxLen()
+		for i, entry := range page.Entries {
+			if i > 0 {
+				cb.Divider()
+			}
+			role := e.i18n.T(MsgChatHistoryUser)
+			icon := "👤"
+			if entry.Role == "assistant" {
+				role = e.i18n.T(MsgChatHistoryAssistant)
+				icon = "🤖"
+			}
+			timestamp := "--:--"
+			if !entry.Timestamp.IsZero() {
+				timestamp = entry.Timestamp.Local().Format("01-02 15:04")
+			}
+			cb.Markdown(fmt.Sprintf("%s **%s** · %s\n%s", icon, role, timestamp, truncateHistoryEntry(entry.Content, maxLen)))
+		}
+	}
+	status := e.i18n.T(MsgChatHistoryIdle)
+	if page.Running {
+		status = e.i18n.T(MsgChatHistoryRunning)
+	}
+	refreshedAt := "-"
+	if !page.UpdatedAt.IsZero() {
+		refreshedAt = page.UpdatedAt.Local().Format("01-02 15:04:05")
+	}
+	cb.Note(e.i18n.Tf(MsgChatHistoryMeta, page.TotalEntries, status, refreshedAt))
+
+	var nav []CardButton
+	if page.Page > 1 {
+		nav = append(nav, e.cardPrevButton(fmt.Sprintf("nav:/chat history %d", page.Page-1)))
+	}
+	nav = append(nav, DefaultBtn(e.i18n.T(MsgChatHistoryRefreshButton), fmt.Sprintf("nav:/chat refresh %d", page.Page)))
+	if page.Page > 0 && page.Page < page.TotalPages {
+		nav = append(nav, e.cardNextButton(fmt.Sprintf("nav:/chat history %d", page.Page+1)))
+	}
+	cb.Buttons(nav...)
+	cb.Buttons(
+		PrimaryBtn(e.i18n.T(MsgChatHistoryLatestButton), "nav:/chat history latest"),
+		DefaultBtn(e.i18n.T(MsgChatHistoryChatsButton), "nav:/chat list 1"),
+	)
+	cb.Note(e.i18n.T(MsgChatHistoryPageHint))
+	return cb.Build(), nil
+}
+
+func (e *Engine) rememberChatHistoryPage(sessionKey string, page int) {
+	e.chatHistoryPagesMu.Lock()
+	defer e.chatHistoryPagesMu.Unlock()
+	if e.chatHistoryPages == nil {
+		e.chatHistoryPages = make(map[string]int)
+	}
+	e.chatHistoryPages[sessionKey] = page
+}
+
+func (e *Engine) lastChatHistoryPage(sessionKey string) int {
+	e.chatHistoryPagesMu.Lock()
+	defer e.chatHistoryPagesMu.Unlock()
+	return e.chatHistoryPages[sessionKey]
+}
+
+func (e *Engine) clearChatHistoryPage(sessionKey string) {
+	e.chatHistoryPagesMu.Lock()
+	defer e.chatHistoryPagesMu.Unlock()
+	delete(e.chatHistoryPages, sessionKey)
 }
 
 func controlNavButtons(e *Engine, command string, page, totalPages int) []CardButton {

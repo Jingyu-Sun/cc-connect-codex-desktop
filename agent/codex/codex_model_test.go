@@ -78,12 +78,11 @@ func TestNormalizeBackendDesktopAliases(t *testing.T) {
 	}
 }
 
-func TestShouldObserveBoundChatOnlyForDesktopBackend(t *testing.T) {
-	if !(&Agent{backend: "desktop"}).ShouldObserveBoundChat() {
-		t.Fatal("desktop backend must observe bound chats")
-	}
-	if (&Agent{backend: "app_server"}).ShouldObserveBoundChat() {
-		t.Fatal("app_server backend must not eagerly observe bound chats")
+func TestBoundChatsUsePullBasedHistoryInsteadOfPermanentObserver(t *testing.T) {
+	for _, backend := range []string{"desktop", "app_server", "exec"} {
+		if (&Agent{backend: backend}).ShouldObserveBoundChat() {
+			t.Fatalf("%s backend must not eagerly observe bound chats", backend)
+		}
 	}
 }
 

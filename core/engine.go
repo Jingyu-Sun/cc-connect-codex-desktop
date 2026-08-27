@@ -448,6 +448,8 @@ type Engine struct {
 	workspacePool                *workspacePool
 	initFlows                    map[string]*workspaceInitFlow // workspace channel key → init state
 	initFlowsMu                  sync.Mutex
+	chatHistoryPages             map[string]int // session key → last viewed first-party chat history page
+	chatHistoryPagesMu           sync.Mutex
 	sendWorkDirMu                sync.RWMutex
 	sendWorkDirs                 map[string]string // sessionKey → work_dir assigned by send --cwd
 
@@ -756,6 +758,7 @@ func NewEngine(name string, ag Agent, platforms []Platform, sessionStorePath str
 		shell:                 defaultShell(),
 		shellFlag:             defaultShellFlag(),
 		pendingRestartTimeout: defaultPendingRestartTimeout,
+		chatHistoryPages:      make(map[string]int),
 	}
 
 	if ag != nil {
@@ -12012,6 +12015,22 @@ func (e *Engine) handleCardNav(action string, sessionKey string) *Card {
 		return card
 	case "/chat":
 		fields := strings.Fields(args)
+		if len(fields) > 0 && (fields[0] == "history" || fields[0] == "refresh") {
+			page := 0
+			if fields[0] == "refresh" {
+				page = e.lastChatHistoryPage(sessionKey)
+			}
+			if len(fields) > 1 && !strings.EqualFold(fields[1], "latest") {
+				if n, err := strconv.Atoi(fields[1]); err == nil && n > 0 {
+					page = n
+				}
+			}
+			card, err := e.renderChatHistoryCard(sessionKey, page, fields[0] == "refresh", "")
+			if err != nil {
+				return e.simpleCard(e.i18n.T(MsgChatHistoryCardTitle), "red", err.Error())
+			}
+			return card
+		}
 		page := 1
 		if len(fields) > 1 && fields[0] == "list" {
 			if n, err := strconv.Atoi(fields[1]); err == nil && n > 0 {
