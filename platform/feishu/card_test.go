@@ -208,6 +208,27 @@ func TestRenderCardMap_DisabledButtonRendersAsStatus(t *testing.T) {
 	}
 }
 
+func TestRenderCardMap_ChatMessageInputUsesFormSubmit(t *testing.T) {
+	card := core.NewCard().TextInput(
+		"chat_message", "向这个 Codex 对话发送消息", "发送",
+		"chat_message_submit", "submit:/chat message", 4000, false,
+	).Build()
+	raw, err := json.Marshal(renderCardMap(card, "feishu:oc_chat:ou_user"))
+	if err != nil {
+		t.Fatalf("marshal rendered card: %v", err)
+	}
+	rendered := string(raw)
+	for _, want := range []string{
+		`"tag":"form"`, `"tag":"input"`, `"name":"chat_message"`,
+		`"name":"chat_message_submit"`, `"action_type":"form_submit"`,
+		`"action":"submit:/chat message"`, `"session_key":"feishu:oc_chat:ou_user"`,
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("rendered chat form missing %q: %s", want, rendered)
+		}
+	}
+}
+
 func TestRenderCardMap_ListItemCarriesRefreshAction(t *testing.T) {
 	card := core.NewCard().ListItemBtnExtra(
 		"Conversation 11", "#11", "default", "cmd:/chat bind chat-11",

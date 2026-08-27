@@ -986,6 +986,30 @@ var codexDesktopMessages = map[MsgKey]map[Language]string{
 		LangJapanese:           "`/chat history <ページ>` で移動できます。更新は現在ページを維持し、「最新ページ」は更新して新しいメッセージへ移動します。",
 		LangSpanish:            "Usa `/chat history <página>` para saltar. Actualizar conserva la página; Última página actualiza y muestra los mensajes nuevos.",
 	},
+	MsgChatMessageInputPlaceholder: {
+		LangEnglish:            "Send a message to this Codex chat",
+		LangChinese:            "向这个 Codex 对话发送消息",
+		LangTraditionalChinese: "向這個 Codex 對話傳送訊息",
+		LangJapanese:           "この Codex チャットにメッセージを送信",
+		LangSpanish:            "Enviar un mensaje a este chat de Codex",
+	},
+	MsgChatMessageSendButton: {
+		LangEnglish: "Send", LangChinese: "发送", LangTraditionalChinese: "傳送", LangJapanese: "送信", LangSpanish: "Enviar",
+	},
+	MsgChatMessageWaiting: {
+		LangEnglish:            "Message sent. Waiting for Codex's first response…",
+		LangChinese:            "消息已发送，正在等待 Codex 的首次响应…",
+		LangTraditionalChinese: "訊息已傳送，正在等待 Codex 的首次回應…",
+		LangJapanese:           "メッセージを送信しました。Codex の最初の応答を待っています…",
+		LangSpanish:            "Mensaje enviado. Esperando la primera respuesta de Codex…",
+	},
+	MsgChatMessageResponded: {
+		LangEnglish:            "Codex has started responding. Use Refresh to view later progress.",
+		LangChinese:            "Codex 已开始响应。请使用“刷新”查看后续进展。",
+		LangTraditionalChinese: "Codex 已開始回應。請使用「重新整理」查看後續進度。",
+		LangJapanese:           "Codex が応答を開始しました。以降の進捗は「更新」で確認してください。",
+		LangSpanish:            "Codex ha comenzado a responder. Usa Actualizar para ver el progreso posterior.",
+	},
 }
 
 const (
@@ -1027,58 +1051,62 @@ const (
 	MsgBackgroundAutoDenied     MsgKey = "background_auto_denied"
 
 	// Codex Desktop project/chat control messages.
-	MsgProjectNotSupported        MsgKey = "project_not_supported"
-	MsgProjectNeedsMultiWorkspace MsgKey = "project_needs_multi_workspace"
-	MsgProjectUsage               MsgKey = "project_usage"
-	MsgProjectEmpty               MsgKey = "project_empty"
-	MsgProjectListTitle           MsgKey = "project_list_title"
-	MsgProjectListItem            MsgKey = "project_list_item"
-	MsgProjectPageHint            MsgKey = "project_page_hint"
-	MsgProjectSelectUsage         MsgKey = "project_select_usage"
-	MsgProjectNotFound            MsgKey = "project_not_found"
-	MsgProjectSelected            MsgKey = "project_selected"
-	MsgProjectNoSelection         MsgKey = "project_no_selection"
-	MsgProjectCurrent             MsgKey = "project_current"
-	MsgProjectRootMissing         MsgKey = "project_root_missing"
-	MsgProjectCardTitle           MsgKey = "project_card_title"
-	MsgProjectCardTitleCount      MsgKey = "project_card_title_count"
-	MsgProjectCardItem            MsgKey = "project_card_item"
-	MsgChatUsage                  MsgKey = "chat_usage"
-	MsgChatNoProject              MsgKey = "chat_no_project"
-	MsgChatEmpty                  MsgKey = "chat_empty"
-	MsgChatListTitle              MsgKey = "chat_list_title"
-	MsgChatListItem               MsgKey = "chat_list_item"
-	MsgChatPageHint               MsgKey = "chat_page_hint"
-	MsgChatBindUsage              MsgKey = "chat_bind_usage"
-	MsgChatNotFound               MsgKey = "chat_not_found"
-	MsgChatBound                  MsgKey = "chat_bound"
-	MsgChatNew                    MsgKey = "chat_new"
-	MsgChatNewNamed               MsgKey = "chat_new_named"
-	MsgChatCurrent                MsgKey = "chat_current"
-	MsgChatCurrentPending         MsgKey = "chat_current_pending"
-	MsgChatCardTitle              MsgKey = "chat_card_title"
-	MsgChatCardTitleProject       MsgKey = "chat_card_title_project"
-	MsgChatCardItem               MsgKey = "chat_card_item"
-	MsgChatNewButton              MsgKey = "chat_new_button"
-	MsgChatViewButton             MsgKey = "chat_view_button"
-	MsgProjectBackHelpButton      MsgKey = "project_back_help_button"
-	MsgChatBackProjectsButton     MsgKey = "chat_back_projects_button"
-	MsgChatHistoryUsage           MsgKey = "chat_history_usage"
-	MsgChatHistoryNotSupported    MsgKey = "chat_history_not_supported"
-	MsgChatHistoryNoBound         MsgKey = "chat_history_no_bound"
-	MsgChatHistoryEmpty           MsgKey = "chat_history_empty"
-	MsgChatHistoryTitle           MsgKey = "chat_history_title"
-	MsgChatHistoryCardTitle       MsgKey = "chat_history_card_title"
-	MsgChatHistoryUser            MsgKey = "chat_history_user"
-	MsgChatHistoryAssistant       MsgKey = "chat_history_assistant"
-	MsgChatHistoryRunning         MsgKey = "chat_history_running"
-	MsgChatHistoryIdle            MsgKey = "chat_history_idle"
-	MsgChatHistoryMeta            MsgKey = "chat_history_meta"
-	MsgChatHistoryRefreshButton   MsgKey = "chat_history_refresh_button"
-	MsgChatHistoryLatestButton    MsgKey = "chat_history_latest_button"
-	MsgChatHistoryChatsButton     MsgKey = "chat_history_chats_button"
-	MsgChatHistoryBackChatsButton MsgKey = "chat_history_back_chats_button"
-	MsgChatHistoryPageHint        MsgKey = "chat_history_page_hint"
+	MsgProjectNotSupported         MsgKey = "project_not_supported"
+	MsgProjectNeedsMultiWorkspace  MsgKey = "project_needs_multi_workspace"
+	MsgProjectUsage                MsgKey = "project_usage"
+	MsgProjectEmpty                MsgKey = "project_empty"
+	MsgProjectListTitle            MsgKey = "project_list_title"
+	MsgProjectListItem             MsgKey = "project_list_item"
+	MsgProjectPageHint             MsgKey = "project_page_hint"
+	MsgProjectSelectUsage          MsgKey = "project_select_usage"
+	MsgProjectNotFound             MsgKey = "project_not_found"
+	MsgProjectSelected             MsgKey = "project_selected"
+	MsgProjectNoSelection          MsgKey = "project_no_selection"
+	MsgProjectCurrent              MsgKey = "project_current"
+	MsgProjectRootMissing          MsgKey = "project_root_missing"
+	MsgProjectCardTitle            MsgKey = "project_card_title"
+	MsgProjectCardTitleCount       MsgKey = "project_card_title_count"
+	MsgProjectCardItem             MsgKey = "project_card_item"
+	MsgChatUsage                   MsgKey = "chat_usage"
+	MsgChatNoProject               MsgKey = "chat_no_project"
+	MsgChatEmpty                   MsgKey = "chat_empty"
+	MsgChatListTitle               MsgKey = "chat_list_title"
+	MsgChatListItem                MsgKey = "chat_list_item"
+	MsgChatPageHint                MsgKey = "chat_page_hint"
+	MsgChatBindUsage               MsgKey = "chat_bind_usage"
+	MsgChatNotFound                MsgKey = "chat_not_found"
+	MsgChatBound                   MsgKey = "chat_bound"
+	MsgChatNew                     MsgKey = "chat_new"
+	MsgChatNewNamed                MsgKey = "chat_new_named"
+	MsgChatCurrent                 MsgKey = "chat_current"
+	MsgChatCurrentPending          MsgKey = "chat_current_pending"
+	MsgChatCardTitle               MsgKey = "chat_card_title"
+	MsgChatCardTitleProject        MsgKey = "chat_card_title_project"
+	MsgChatCardItem                MsgKey = "chat_card_item"
+	MsgChatNewButton               MsgKey = "chat_new_button"
+	MsgChatViewButton              MsgKey = "chat_view_button"
+	MsgProjectBackHelpButton       MsgKey = "project_back_help_button"
+	MsgChatBackProjectsButton      MsgKey = "chat_back_projects_button"
+	MsgChatHistoryUsage            MsgKey = "chat_history_usage"
+	MsgChatHistoryNotSupported     MsgKey = "chat_history_not_supported"
+	MsgChatHistoryNoBound          MsgKey = "chat_history_no_bound"
+	MsgChatHistoryEmpty            MsgKey = "chat_history_empty"
+	MsgChatHistoryTitle            MsgKey = "chat_history_title"
+	MsgChatHistoryCardTitle        MsgKey = "chat_history_card_title"
+	MsgChatHistoryUser             MsgKey = "chat_history_user"
+	MsgChatHistoryAssistant        MsgKey = "chat_history_assistant"
+	MsgChatHistoryRunning          MsgKey = "chat_history_running"
+	MsgChatHistoryIdle             MsgKey = "chat_history_idle"
+	MsgChatHistoryMeta             MsgKey = "chat_history_meta"
+	MsgChatHistoryRefreshButton    MsgKey = "chat_history_refresh_button"
+	MsgChatHistoryLatestButton     MsgKey = "chat_history_latest_button"
+	MsgChatHistoryChatsButton      MsgKey = "chat_history_chats_button"
+	MsgChatHistoryBackChatsButton  MsgKey = "chat_history_back_chats_button"
+	MsgChatHistoryPageHint         MsgKey = "chat_history_page_hint"
+	MsgChatMessageInputPlaceholder MsgKey = "chat_message_input_placeholder"
+	MsgChatMessageSendButton       MsgKey = "chat_message_send_button"
+	MsgChatMessageWaiting          MsgKey = "chat_message_waiting"
+	MsgChatMessageResponded        MsgKey = "chat_message_responded"
 
 	// Agent system-prompt tool sections (Issue #1655). These are appended
 	// to the agent's own system prompt by core/interfaces.go AgentSystemPromptForLang

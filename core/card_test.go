@@ -57,6 +57,11 @@ func TestCardHasButtons_DetectsInteractiveElements(t *testing.T) {
 			card: NewCard().Select("Mode", []CardSelectOption{{Text: "Default", Value: "default"}}, "default").Build(),
 			want: true,
 		},
+		{
+			name: "text input form",
+			card: NewCard().TextInput("message", "Type a message", "Send", "submit", "submit:/message", 4000, false).Build(),
+			want: true,
+		},
 	}
 
 	for _, tt := range tests {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 
 	"github.com/chenhg5/cc-connect/core"
 	lark "github.com/larksuite/oapi-sdk-go/v3"
@@ -63,7 +64,10 @@ func (p *interactivePlatform) RefreshCard(ctx context.Context, sessionKey string
 	if msgID == "" {
 		return fmt.Errorf("%s: no tracked card messageID for session %q", p.tag(), sessionKey)
 	}
+	return p.refreshCardMessage(ctx, msgID, sessionKey, card)
+}
 
+func (p *interactivePlatform) refreshCardMessage(ctx context.Context, msgID, sessionKey string, card *core.Card) error {
 	cardJSON := renderCard(card, sessionKey)
 	req := larkim.NewPatchMessageReqBuilder().
 		MessageId(msgID).
@@ -82,6 +86,52 @@ func (p *interactivePlatform) RefreshCard(ctx context.Context, sessionKey string
 			}
 			return nil
 		})
+	})
+}
+
+// inPlaceChatCardPlatform is scoped to one message submitted from a chat
+// history card. It suppresses new Feishu messages and forwards only the first
+// visible response to the callback installed by core, which then patches the
+// exact source card. Later output remains available through manual refresh.
+type inPlaceChatCardPlatform struct {
+	base            *interactivePlatform
+	sourceMessageID string
+	sessionKey      string
+	message         *core.Message
+	firstResponse   sync.Once
+}
+
+func (p *inPlaceChatCardPlatform) Name() string                    { return p.base.Name() }
+func (p *inPlaceChatCardPlatform) Start(core.MessageHandler) error { return nil }
+func (p *inPlaceChatCardPlatform) Stop() error                     { return nil }
+func (p *inPlaceChatCardPlatform) SuppressInstantReply() bool      { return true }
+
+func (p *inPlaceChatCardPlatform) Reply(_ context.Context, _ any, content string) error {
+	p.captureFirstResponse(content)
+	return nil
+}
+
+func (p *inPlaceChatCardPlatform) Send(_ context.Context, _ any, content string) error {
+	p.captureFirstResponse(content)
+	return nil
+}
+
+func (p *inPlaceChatCardPlatform) RefreshCard(ctx context.Context, sessionKey string, card *core.Card) error {
+	if sessionKey == "" {
+		sessionKey = p.sessionKey
+	}
+	return p.base.refreshCardMessage(ctx, p.sourceMessageID, sessionKey, card)
+}
+
+func (p *inPlaceChatCardPlatform) captureFirstResponse(content string) {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return
+	}
+	p.firstResponse.Do(func() {
+		if p.message != nil && p.message.OnFirstResponse != nil {
+			p.message.OnFirstResponse(content)
+		}
 	})
 }
 
@@ -263,6 +313,41 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 				"tag":     "action",
 				"actions": []map[string]any{selectElem},
 			})
+		case core.CardTextInput:
+			input := map[string]any{
+				"tag":         "input",
+				"name":        e.Name,
+				"placeholder": plainText(e.Placeholder),
+			}
+			if e.MaxLength > 0 {
+				input["max_length"] = e.MaxLength
+			}
+			if e.Disabled {
+				input["disabled"] = true
+			}
+			value := map[string]string{"action": e.SubmitValue}
+			if sessionKey != "" {
+				value["session_key"] = sessionKey
+			}
+			button := map[string]any{
+				"tag":         "button",
+				"text":        plainText(e.SubmitText),
+				"type":        "primary",
+				"name":        e.SubmitName,
+				"action_type": "form_submit",
+				"value":       value,
+			}
+			if e.Disabled {
+				button["disabled"] = true
+			}
+			elements = append(elements, map[string]any{
+				"tag":  "form",
+				"name": e.Name + "_form",
+				"elements": []map[string]any{
+					input,
+					button,
+				},
+			})
 		case core.CardNote:
 			elements = append(elements, map[string]any{
 				"tag":      "note",
@@ -342,7 +427,7 @@ func renderDeleteModeCheckerCard(card *core.Card, base map[string]any) (map[stri
 			if len(remaining) > 0 {
 				navRows = append(navRows, core.CardActions{Buttons: remaining, Layout: e.Layout})
 			}
-		case core.CardMarkdown, core.CardMessage, core.CardDivider, core.CardSelect:
+		case core.CardMarkdown, core.CardMessage, core.CardDivider, core.CardSelect, core.CardTextInput:
 			return nil, false
 		}
 	}

@@ -53,6 +53,16 @@ func (p *restoringProjectChatPlatform) ReconstructReplyCtx(sessionKey string) (a
 	return "restored:" + sessionKey, nil
 }
 
+type chatCardRefreshPlatform struct {
+	*stubPlatformEngine
+	cards chan *Card
+}
+
+func (p *chatCardRefreshPlatform) RefreshCard(_ context.Context, _ string, card *Card) error {
+	p.cards <- card
+	return nil
+}
+
 func (a *projectChatTestAgent) Name() string { return "project-chat-test" }
 
 func (a *projectChatTestAgent) StartSession(_ context.Context, sessionID string) (AgentSession, error) {
@@ -519,6 +529,77 @@ func TestChatHistoryCardRefreshKeepsPageAndLatestJumpsForward(t *testing.T) {
 	}
 }
 
+func TestChatHistoryCardMessageShowsImmediatelyAndAutoRefreshesOnlyFirstResponse(t *testing.T) {
+	baseDir := t.TempDir()
+	root := filepath.Join(baseDir, "ai-trader")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatalf("create project root: %v", err)
+	}
+	agent, _ := newProjectChatTestData(root, 1)
+	storeDir := t.TempDir()
+	engine := NewEngine("test", agent, nil, filepath.Join(storeDir, "sessions.json"), LangChinese)
+	engine.SetMultiWorkspace(baseDir, filepath.Join(storeDir, "bindings.json"))
+	defer engine.Stop()
+
+	sessionKey := "test:channel:user"
+	engine.workspaceBindings.Bind("project:test", "test:channel", "channel", root)
+	workspace := engine.workspacePool.GetOrCreate(normalizeWorkspacePath(root))
+	workspaceSessions := NewSessionManager(filepath.Join(storeDir, "workspace-sessions.json"))
+	workspaceSessions.SwitchToAgentSession(sessionKey, "chat-01", agent.Name(), "Conversation 01")
+	workspace.mu.Lock()
+	workspace.agent = agent
+	workspace.sessions = workspaceSessions
+	workspace.mu.Unlock()
+
+	platform := &chatCardRefreshPlatform{
+		stubPlatformEngine: &stubPlatformEngine{n: "test"},
+		cards:              make(chan *Card, 2),
+	}
+	msg := &Message{SessionKey: sessionKey, Content: "CARD_USER_MESSAGE", FromChatCard: true}
+	engine.prepareChatCardTurn(platform, msg)
+
+	immediate, err := engine.renderChatHistoryCard(sessionKey, 0, true, "")
+	if err != nil {
+		t.Fatalf("render immediate card: %v", err)
+	}
+	if !cardHasMessageContent(immediate, "user", "CARD_USER_MESSAGE") {
+		t.Fatalf("immediate card does not contain submitted message: %q", immediate.RenderText())
+	}
+	inputs := cardTextInputs(immediate)
+	if len(inputs) != 1 || !inputs[0].Disabled || inputs[0].SubmitValue != "submit:/chat message" {
+		t.Fatalf("immediate card input = %+v", inputs)
+	}
+
+	if msg.OnFirstResponse == nil {
+		t.Fatal("expected first-response callback")
+	}
+	msg.OnFirstResponse("CARD_FIRST_RESPONSE")
+	select {
+	case updated := <-platform.cards:
+		if !cardHasMessageContent(updated, "assistant", "CARD_FIRST_RESPONSE") {
+			t.Fatalf("first-response card does not contain Codex response: %q", updated.RenderText())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected first-response source-card refresh")
+	}
+
+	msg.OnFirstResponse("CARD_SECOND_RESPONSE")
+	select {
+	case updated := <-platform.cards:
+		t.Fatalf("second response unexpectedly refreshed card: %q", updated.RenderText())
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	manual := engine.handleCardNav("nav:/chat latest", sessionKey)
+	if manual == nil {
+		t.Fatal("manual latest returned nil card")
+	}
+	inputs = cardTextInputs(manual)
+	if len(inputs) != 1 || inputs[0].Disabled {
+		t.Fatalf("manual refresh should clear transient waiting state: %+v", inputs)
+	}
+}
+
 func TestBoundChatObserverRestoresAfterRestartAndPinsWorkspace(t *testing.T) {
 	baseDir := t.TempDir()
 	root := filepath.Join(baseDir, "ai-trader")
@@ -595,6 +676,25 @@ func cardMessages(card *Card) []CardMessage {
 		}
 	}
 	return messages
+}
+
+func cardTextInputs(card *Card) []CardTextInput {
+	var inputs []CardTextInput
+	for _, element := range card.Elements {
+		if input, ok := element.(CardTextInput); ok {
+			inputs = append(inputs, input)
+		}
+	}
+	return inputs
+}
+
+func cardHasMessageContent(card *Card, role, content string) bool {
+	for _, message := range cardMessages(card) {
+		if message.Role == role && message.Content == content {
+			return true
+		}
+	}
+	return false
 }
 
 func cardActionRows(card *Card) []CardActions {

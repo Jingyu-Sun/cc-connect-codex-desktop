@@ -44,6 +44,13 @@ type Platform interface {
 	Stop() error
 }
 
+// InstantReplySuppressor is implemented by turn-scoped platform wrappers
+// whose own UI already acknowledges message acceptance. It prevents the
+// generic "starting" reply from being mistaken for an agent response.
+type InstantReplySuppressor interface {
+	SuppressInstantReply() bool
+}
+
 // ErrNotSupported indicates a platform doesn't support a particular operation.
 var ErrNotSupported = errors.New("operation not supported by this platform")
 

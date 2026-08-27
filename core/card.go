@@ -78,13 +78,27 @@ type CardSelectOption struct {
 	Value string
 }
 
-func (CardMarkdown) cardElement() {}
-func (CardMessage) cardElement()  {}
-func (CardDivider) cardElement()  {}
-func (CardActions) cardElement()  {}
-func (CardNote) cardElement()     {}
-func (CardListItem) cardElement() {}
-func (CardSelect) cardElement()   {}
+// CardTextInput renders a single-line text field with a submit button.
+// Platforms that support card forms can submit Value as a card action;
+// other platforms degrade it to a plain-text hint.
+type CardTextInput struct {
+	Name        string
+	Placeholder string
+	SubmitText  string
+	SubmitName  string
+	SubmitValue string
+	MaxLength   int
+	Disabled    bool
+}
+
+func (CardMarkdown) cardElement()  {}
+func (CardMessage) cardElement()   {}
+func (CardDivider) cardElement()   {}
+func (CardActions) cardElement()   {}
+func (CardNote) cardElement()      {}
+func (CardListItem) cardElement()  {}
+func (CardSelect) cardElement()    {}
+func (CardTextInput) cardElement() {}
 
 // CardButton represents a clickable button inside a CardActions element.
 type CardButton struct {
@@ -249,6 +263,22 @@ func (b *CardBuilder) Select(placeholder string, options []CardSelectOption, ini
 	return b
 }
 
+// TextInput appends a text field and its submit button.
+func (b *CardBuilder) TextInput(name, placeholder, submitText, submitName, submitValue string, maxLength int, disabled bool) *CardBuilder {
+	if name != "" && submitText != "" {
+		b.card.Elements = append(b.card.Elements, CardTextInput{
+			Name:        name,
+			Placeholder: placeholder,
+			SubmitText:  submitText,
+			SubmitName:  submitName,
+			SubmitValue: submitValue,
+			MaxLength:   maxLength,
+			Disabled:    disabled,
+		})
+	}
+	return b
+}
+
 // Note appends a footnote element.
 func (b *CardBuilder) Note(text string) *CardBuilder {
 	if text != "" {
@@ -327,6 +357,12 @@ func (c *Card) RenderText() string {
 				sb.WriteString(opt.Text)
 			}
 			sb.WriteString("\n\n")
+		case CardTextInput:
+			sb.WriteString("[")
+			sb.WriteString(e.Placeholder)
+			sb.WriteString("]  [")
+			sb.WriteString(e.SubmitText)
+			sb.WriteString("]\n\n")
 		case CardNote:
 			sb.WriteString(e.Text)
 			sb.WriteString("\n")
@@ -340,7 +376,7 @@ func (c *Card) RenderText() string {
 func (c *Card) HasButtons() bool {
 	for _, elem := range c.Elements {
 		switch elem.(type) {
-		case CardActions, CardListItem, CardSelect:
+		case CardActions, CardListItem, CardSelect, CardTextInput:
 			return true
 		}
 	}

@@ -13,7 +13,87 @@ import (
 const (
 	desktopControlPageSize     = 10
 	desktopChatHistoryPageSize = 6
+	chatCardMessageMaxLength   = 4000
 )
+
+type chatCardTurnState struct {
+	token         uint64
+	userContent   string
+	firstResponse string
+	submittedAt   time.Time
+	respondedAt   time.Time
+	waiting       bool
+}
+
+// prepareChatCardTurn records the message shown optimistically in the source
+// card and installs the one-shot callback used by a turn-scoped platform
+// wrapper when the agent produces its first visible response.
+func (e *Engine) prepareChatCardTurn(p Platform, msg *Message) {
+	if msg == nil || !msg.FromChatCard {
+		return
+	}
+	token := e.chatCardTurnSeq.Add(1)
+	state := chatCardTurnState{
+		token:       token,
+		userContent: strings.TrimSpace(msg.Content),
+		submittedAt: time.Now(),
+		waiting:     true,
+	}
+	e.chatCardTurnsMu.Lock()
+	if e.chatCardTurns == nil {
+		e.chatCardTurns = make(map[string]chatCardTurnState)
+	}
+	e.chatCardTurns[msg.SessionKey] = state
+	e.chatCardTurnsMu.Unlock()
+
+	msg.OnFirstResponse = func(content string) {
+		content = strings.TrimSpace(content)
+		if content == "" || !e.recordChatCardFirstResponse(msg.SessionKey, token, content) {
+			return
+		}
+		refresher, ok := p.(CardRefresher)
+		if !ok {
+			return
+		}
+		go func() {
+			card, err := e.renderChatHistoryCard(msg.SessionKey, 0, true, "")
+			if err != nil {
+				slog.Warn("chat card first-response render failed", "session", msg.SessionKey, "error", err)
+				return
+			}
+			if err := refresher.RefreshCard(e.ctx, msg.SessionKey, card); err != nil {
+				slog.Warn("chat card first-response refresh failed", "session", msg.SessionKey, "error", err)
+			}
+		}()
+	}
+}
+
+func (e *Engine) recordChatCardFirstResponse(sessionKey string, token uint64, content string) bool {
+	e.chatCardTurnsMu.Lock()
+	defer e.chatCardTurnsMu.Unlock()
+	state, ok := e.chatCardTurns[sessionKey]
+	if !ok || state.token != token || state.firstResponse != "" {
+		return false
+	}
+	state.firstResponse = content
+	state.respondedAt = time.Now()
+	state.waiting = false
+	e.chatCardTurns[sessionKey] = state
+	return true
+}
+
+func (e *Engine) chatCardTurn(sessionKey string) (chatCardTurnState, bool) {
+	e.chatCardTurnsMu.Lock()
+	defer e.chatCardTurnsMu.Unlock()
+	state, ok := e.chatCardTurns[sessionKey]
+	return state, ok
+}
+
+func (e *Engine) clearChatCardTurn(sessionKey string) {
+	e.chatCardTurnsMu.Lock()
+	defer e.chatCardTurnsMu.Unlock()
+	delete(e.chatCardTurns, sessionKey)
+}
 
 // restoreBoundChatObservers reattaches first-party chat watchers after a
 // daemon restart or messaging-platform reconnect. Only active sessions whose
@@ -326,6 +406,9 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 		}
 		page := 0
 		refresh := subCmd == "refresh" || subCmd == "latest"
+		if refresh {
+			e.clearChatCardTurn(msg.SessionKey)
+		}
 		if subCmd == "refresh" {
 			page = e.lastChatHistoryPage(msg.SessionKey)
 		}
@@ -621,11 +704,22 @@ func (e *Engine) renderChatHistoryCard(sessionKey string, requestedPage int, ref
 	if notice != "" {
 		cb.Markdown(notice).Divider()
 	}
-	if len(page.Entries) == 0 {
+	entries := append([]HistoryEntry(nil), page.Entries...)
+	turn, hasTurn := e.chatCardTurn(sessionKey)
+	isLatestPage := page.TotalPages == 0 || page.Page == page.TotalPages
+	if hasTurn && isLatestPage {
+		if turn.userContent != "" && !chatHistoryContains(entries, "user", turn.userContent) {
+			entries = append(entries, HistoryEntry{Role: "user", Content: turn.userContent, Timestamp: turn.submittedAt})
+		}
+		if turn.firstResponse != "" && !chatHistoryContains(entries, "assistant", turn.firstResponse) {
+			entries = append(entries, HistoryEntry{Role: "assistant", Content: turn.firstResponse, Timestamp: turn.respondedAt})
+		}
+	}
+	if len(entries) == 0 {
 		cb.Markdown(e.i18n.T(MsgChatHistoryEmpty))
 	} else {
 		maxLen := e.historyEntryMaxLen()
-		for i, entry := range page.Entries {
+		for i, entry := range entries {
 			if i > 0 {
 				cb.Divider()
 			}
@@ -640,6 +734,13 @@ func (e *Engine) renderChatHistoryCard(sessionKey string, requestedPage int, ref
 			cb.Message(entry.Role, role, timestamp, truncateHistoryEntry(entry.Content, maxLen))
 		}
 	}
+	if hasTurn && isLatestPage {
+		if turn.waiting {
+			cb.Note(e.i18n.T(MsgChatMessageWaiting))
+		} else if turn.firstResponse != "" {
+			cb.Note(e.i18n.T(MsgChatMessageResponded))
+		}
+	}
 	status := e.i18n.T(MsgChatHistoryIdle)
 	if page.Running {
 		status = e.i18n.T(MsgChatHistoryRunning)
@@ -649,6 +750,15 @@ func (e *Engine) renderChatHistoryCard(sessionKey string, requestedPage int, ref
 		refreshedAt = page.UpdatedAt.Local().Format("01-02 15:04:05")
 	}
 	cb.Note(e.i18n.Tf(MsgChatHistoryMeta, page.TotalEntries, status, refreshedAt))
+	cb.TextInput(
+		"chat_message",
+		e.i18n.T(MsgChatMessageInputPlaceholder),
+		e.i18n.T(MsgChatMessageSendButton),
+		"chat_message_submit",
+		"submit:/chat message",
+		chatCardMessageMaxLength,
+		page.Running || (hasTurn && turn.waiting),
+	)
 
 	prev := DisabledBtn(e.i18n.T(MsgCardPrev))
 	if page.Page > 1 {
@@ -685,8 +795,22 @@ func (e *Engine) lastChatHistoryPage(sessionKey string) int {
 
 func (e *Engine) clearChatHistoryPage(sessionKey string) {
 	e.chatHistoryPagesMu.Lock()
-	defer e.chatHistoryPagesMu.Unlock()
 	delete(e.chatHistoryPages, sessionKey)
+	e.chatHistoryPagesMu.Unlock()
+	e.clearChatCardTurn(sessionKey)
+}
+
+func chatHistoryContains(entries []HistoryEntry, role, content string) bool {
+	want := strings.TrimSpace(content)
+	if want == "" {
+		return true
+	}
+	for _, entry := range entries {
+		if entry.Role == role && strings.TrimSpace(entry.Content) == want {
+			return true
+		}
+	}
+	return false
 }
 
 func controlPaginationButtons(e *Engine, command string, page, totalPages int) []CardButton {

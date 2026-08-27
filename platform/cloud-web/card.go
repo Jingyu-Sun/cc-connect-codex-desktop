@@ -49,6 +49,12 @@ func serializeCard(c *core.Card) map[string]any {
 				"type": "select", "placeholder": e.Placeholder,
 				"options": opts, "init_value": e.InitValue,
 			})
+		case core.CardTextInput:
+			elements = append(elements, map[string]any{
+				"type": "text_input", "name": e.Name, "placeholder": e.Placeholder,
+				"submit_text": e.SubmitText, "submit_name": e.SubmitName,
+				"submit_value": e.SubmitValue, "max_length": e.MaxLength, "disabled": e.Disabled,
+			})
 		}
 	}
 	result["elements"] = elements

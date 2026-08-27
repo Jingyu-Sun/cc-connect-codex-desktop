@@ -537,6 +537,84 @@ func TestInteractivePlatform_CardActionFormCancelUsesActionNameFallback(t *testi
 	}
 }
 
+func TestInteractivePlatform_ChatMessageFormUpdatesSourceCardAndCapturesOnlyFirstResponse(t *testing.T) {
+	platformAny, err := New(map[string]any{"app_id": "cli_xxx", "app_secret": "secret", "enable_feishu_card": true})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	ip := platformAny.(*interactivePlatform)
+	ip.userNameCache.Store("ou_test_user", "Test User")
+	ip.chatNameCache.Store("oc_test_chat", "Test Chat")
+
+	wantSessionKey := "feishu:oc_test_chat:ou_test_user"
+	var gotNav string
+	ip.cardNavHandler = func(action string, sessionKey string) *core.Card {
+		gotNav = action
+		if sessionKey != wantSessionKey {
+			t.Errorf("nav sessionKey = %q, want %q", sessionKey, wantSessionKey)
+		}
+		return core.NewCard().Markdown("updated in place").Build()
+	}
+	firstResponse := make(chan string, 2)
+	msgCh := make(chan *core.Message, 1)
+	ip.handler = func(p core.Platform, msg *core.Message) {
+		if _, ok := p.(*inPlaceChatCardPlatform); !ok {
+			t.Errorf("dispatch platform = %T, want *inPlaceChatCardPlatform", p)
+		}
+		msgCh <- msg
+		msg.OnFirstResponse = func(content string) { firstResponse <- content }
+		if err := p.Send(context.Background(), msg.ReplyCtx, "FIRST_CARD_RESPONSE"); err != nil {
+			t.Errorf("first captured send: %v", err)
+		}
+		if err := p.Send(context.Background(), msg.ReplyCtx, "SECOND_CARD_RESPONSE"); err != nil {
+			t.Errorf("second captured send: %v", err)
+		}
+	}
+
+	resp, err := ip.onCardAction(&callback.CardActionTriggerEvent{
+		Event: &callback.CardActionTriggerRequest{
+			Operator: &callback.Operator{OpenID: "ou_test_user"},
+			Action: &callback.CallBackAction{
+				Name:      "chat_message_submit",
+				Value:     map[string]any{"session_key": wantSessionKey},
+				FormValue: map[string]any{"chat_message": "  Hello from the card  "},
+			},
+			Context: &callback.Context{OpenChatID: "oc_test_chat", OpenMessageID: "om_source_card"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("onCardAction() error = %v", err)
+	}
+	if resp == nil || resp.Card == nil {
+		t.Fatalf("expected in-place card response, got %#v", resp)
+	}
+	if gotNav != "nav:/chat card-latest" {
+		t.Fatalf("card nav action = %q, want nav:/chat card-latest", gotNav)
+	}
+
+	select {
+	case msg := <-msgCh:
+		if msg.Content != "Hello from the card" || !msg.FromChatCard || !msg.FromCardAction || !msg.RefreshesSourceCard {
+			t.Fatalf("dispatched message = %+v", msg)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected submitted card message")
+	}
+	select {
+	case got := <-firstResponse:
+		if got != "FIRST_CARD_RESPONSE" {
+			t.Fatalf("first response = %q, want FIRST_CARD_RESPONSE", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected first response callback")
+	}
+	select {
+	case got := <-firstResponse:
+		t.Fatalf("second response should be suppressed, got %q", got)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestInteractivePlatform_CardActionUsesCallbackSessionKey(t *testing.T) {
 	platformAny, err := New(map[string]any{"app_id": "cli_xxx", "app_secret": "secret", "enable_feishu_card": true, "thread_isolation": true})
 	if err != nil {

@@ -437,6 +437,14 @@ type Message struct {
 	// originating card after the command finishes. It prevents card-origin
 	// commands without visual feedback from being silenced accidentally.
 	RefreshesSourceCard bool
+	// FromChatCard is true when Content came from the message form embedded in
+	// a first-party chat-history card. The platform may keep this turn's output
+	// in that source card instead of creating new messages.
+	FromChatCard bool
+	// OnFirstResponse is installed by the engine for FromChatCard messages.
+	// A platform that captures the turn's outbound messages calls it once with
+	// the first visible response so the source card can be refreshed in-place.
+	OnFirstResponse func(content string)
 	// IsPermissionResponse is set by inline-button / card-action paths in
 	// platforms when a synthesized message is forwarded as a permission
 	// decision (e.g. Telegram handleCallbackQuery for perm:allow/deny,

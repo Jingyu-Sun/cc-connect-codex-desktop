@@ -450,6 +450,9 @@ type Engine struct {
 	initFlowsMu                  sync.Mutex
 	chatHistoryPages             map[string]int // session key → last viewed first-party chat history page
 	chatHistoryPagesMu           sync.Mutex
+	chatCardTurns                map[string]chatCardTurnState // session key → transient in-place card turn
+	chatCardTurnsMu              sync.Mutex
+	chatCardTurnSeq              atomic.Uint64
 	sendWorkDirMu                sync.RWMutex
 	sendWorkDirs                 map[string]string // sessionKey → work_dir assigned by send --cwd
 
@@ -759,6 +762,7 @@ func NewEngine(name string, ag Agent, platforms []Platform, sessionStorePath str
 		shellFlag:             defaultShellFlag(),
 		pendingRestartTimeout: defaultPendingRestartTimeout,
 		chatHistoryPages:      make(map[string]int),
+		chatCardTurns:         make(map[string]chatCardTurnState),
 	}
 
 	if ag != nil {
@@ -2872,6 +2876,9 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 	} else {
 		msg.Content = content
 	}
+	if msg.FromChatCard {
+		e.prepareChatCardTurn(p, msg)
+	}
 
 	// Rate limit check (per-user role-based, then global fallback)
 	if !e.checkRateLimit(msg) {
@@ -4862,7 +4869,11 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 	// Send instant confirmation reply if enabled and no streaming card is active.
 	// Streaming cards provide their own "processing" indicator, so instant reply
 	// is only needed when the platform doesn't support cards or card creation failed.
-	if e.instantReply.Enabled && streamCard == nil {
+	suppressInstantReply := false
+	if suppressor, ok := state.platform.(InstantReplySuppressor); ok {
+		suppressInstantReply = suppressor.SuppressInstantReply()
+	}
+	if e.instantReply.Enabled && streamCard == nil && !suppressInstantReply {
 		replyContent := e.instantReply.Content
 		if replyContent == "" {
 			replyContent = e.i18n.T(MsgStarting)
@@ -6025,7 +6036,11 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 				}
 
 				// Send instant reply for queued turn if no streaming card is active.
-				if e.instantReply.Enabled && streamCard == nil {
+				suppressQueuedInstantReply := false
+				if suppressor, ok := queued.platform.(InstantReplySuppressor); ok {
+					suppressQueuedInstantReply = suppressor.SuppressInstantReply()
+				}
+				if e.instantReply.Enabled && streamCard == nil && !suppressQueuedInstantReply {
 					replyContent := e.instantReply.Content
 					if replyContent == "" {
 						replyContent = e.i18n.T(MsgStarting)
@@ -12023,9 +12038,12 @@ func (e *Engine) handleCardNav(action string, sessionKey string) *Card {
 		return card
 	case "/chat":
 		fields := strings.Fields(args)
-		if len(fields) > 0 && (fields[0] == "current" || fields[0] == "history" || fields[0] == "refresh" || fields[0] == "latest") {
+		if len(fields) > 0 && (fields[0] == "current" || fields[0] == "history" || fields[0] == "refresh" || fields[0] == "latest" || fields[0] == "card-latest") {
 			page := 0
-			refresh := fields[0] == "refresh" || fields[0] == "latest"
+			refresh := fields[0] == "refresh" || fields[0] == "latest" || fields[0] == "card-latest"
+			if fields[0] == "refresh" || fields[0] == "latest" {
+				e.clearChatCardTurn(sessionKey)
+			}
 			if fields[0] == "current" || fields[0] == "refresh" {
 				page = e.lastChatHistoryPage(sessionKey)
 			}

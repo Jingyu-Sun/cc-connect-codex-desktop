@@ -708,6 +708,8 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 			actionVal = "act:/delete-mode form-submit"
 		case "delete_mode_cancel":
 			actionVal = "act:/delete-mode cancel"
+		case "chat_message_submit":
+			actionVal = "submit:/chat message"
 		}
 	}
 	if actionVal == "act:/delete-mode form-submit" {
@@ -731,6 +733,47 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 		chatID = userID
 	}
 	sessionKey := p.sessionKeyFromCardAction(chatID, userID, event.Event.Action.Value)
+
+	// submit:/chat message — send from the history-card form, replace the
+	// source card immediately, then let a turn-scoped platform wrapper patch
+	// that same card once when Codex produces its first visible response.
+	if actionVal == "submit:/chat message" {
+		content, _ := event.Event.Action.FormValue["chat_message"].(string)
+		content = strings.TrimSpace(content)
+		if content == "" {
+			return &callback.CardActionTriggerResponse{
+				Toast: &callback.Toast{Type: "warning", Content: "请输入消息 / Please enter a message"},
+			}, nil
+		}
+		interactive, ok := p.dispatchPlatform().(*interactivePlatform)
+		if !ok || p.cardNavHandler == nil {
+			return &callback.CardActionTriggerResponse{
+				Toast: &callback.Toast{Type: "error", Content: "消息发送不可用 / Message sending is unavailable"},
+			}, nil
+		}
+		p.rememberCardActionMessageID(sessionKey, messageID)
+		rctx := replyContext{messageID: messageID, chatID: chatID, sessionKey: sessionKey}
+		msg := &core.Message{
+			SessionKey:          sessionKey,
+			Platform:            p.platformName,
+			MessageID:           fmt.Sprintf("%s:card:%d", messageID, time.Now().UnixNano()),
+			UserID:              userID,
+			UserName:            p.resolveUserName(userID),
+			ChatName:            p.resolveChatName(chatID),
+			Content:             content,
+			ReplyCtx:            rctx,
+			FromCardAction:      true,
+			RefreshesSourceCard: true,
+			FromChatCard:        true,
+		}
+		inPlace := &inPlaceChatCardPlatform{
+			base: interactive, sourceMessageID: messageID, sessionKey: sessionKey, message: msg,
+		}
+		return p.runCardActionUpdate(actionVal, sessionKey, func() *core.Card {
+			p.dispatchCoreMessageWithPlatform(inPlace, msg)
+			return p.cardNavHandler("nav:/chat card-latest", sessionKey)
+		}), nil
+	}
 
 	// nav: / act: — synchronous card update
 	if strings.HasPrefix(actionVal, "nav:") || strings.HasPrefix(actionVal, "act:") {
@@ -1139,8 +1182,12 @@ func isMessageWithdrawnError(err error) bool {
 }
 
 func (p *Platform) dispatchCoreMessage(msg *core.Message) {
+	p.dispatchCoreMessageWithPlatform(p.dispatchPlatform(), msg)
+}
+
+func (p *Platform) dispatchCoreMessageWithPlatform(platform core.Platform, msg *core.Message) {
 	h := p.getHandler()
-	if msg == nil || h == nil {
+	if platform == nil || msg == nil || h == nil {
 		return
 	}
 	p.populateWorkspaceChannelKeys(msg)
@@ -1148,7 +1195,7 @@ func (p *Platform) dispatchCoreMessage(msg *core.Message) {
 		slog.Debug(p.tag()+": recalled message dispatch dropped", "message_id", msg.MessageID)
 		return
 	}
-	h(p.dispatchPlatform(), msg)
+	h(platform, msg)
 }
 
 // populateWorkspaceChannelKeys keeps workspace binding scope aligned with the
