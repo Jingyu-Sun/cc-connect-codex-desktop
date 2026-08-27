@@ -205,7 +205,7 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 
 	subCmd := ""
 	if len(args) > 0 {
-		subCmd = matchSubCommand(args[0], []string{"list", "bind", "bing", "select", "switch", "new", "current", "history", "refresh"})
+		subCmd = matchSubCommand(args[0], []string{"list", "bind", "bing", "select", "switch", "new", "current", "history", "refresh", "latest"})
 		switch subCmd {
 		case "bing", "select", "switch":
 			subCmd = "bind"
@@ -292,6 +292,15 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgChatCurrentPending))
 			return
 		}
+		if _, historyOK := agent.(ProjectChatHistoryProvider); historyOK {
+			card, historyErr := e.renderChatHistoryCard(msg.SessionKey, e.lastChatHistoryPage(msg.SessionKey), false, "")
+			if historyErr != nil {
+				e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, historyErr))
+				return
+			}
+			e.replyWithCard(p, msg.ReplyCtx, card)
+			return
+		}
 		chats, err := provider.ListProjectChats(e.ctx, project.RootPath)
 		if err != nil {
 			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
@@ -304,14 +313,19 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 			}
 		}
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgChatCurrent, active.GetName(), shortAgentID(activeID)))
-	case "history", "refresh":
+	case "history", "refresh", "latest":
 		if _, ok := agent.(ProjectChatHistoryProvider); !ok {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgChatHistoryNotSupported))
 			return
 		}
 		page := 0
+		refresh := subCmd == "refresh" || subCmd == "latest"
 		if subCmd == "refresh" {
 			page = e.lastChatHistoryPage(msg.SessionKey)
+		}
+		if subCmd == "latest" && len(args) > 1 {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgChatHistoryUsage))
+			return
 		}
 		if len(args) > 1 {
 			if strings.EqualFold(args[1], "latest") {
@@ -323,7 +337,7 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 				return
 			}
 		}
-		card, historyErr := e.renderChatHistoryCard(msg.SessionKey, page, subCmd == "refresh", "")
+		card, historyErr := e.renderChatHistoryCard(msg.SessionKey, page, refresh, "")
 		if historyErr != nil {
 			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, historyErr))
 			return
@@ -458,7 +472,7 @@ func (e *Engine) renderProjectListCard(sessionKey string, page int) (*Card, erro
 	}
 	page, start, end, totalPages := pageWindow(len(projects), page)
 	selectedRoot := e.selectedProjectRoot(sessionKey)
-	cb := NewCard().Title(e.i18n.Tf(MsgProjectCardTitlePaged, len(projects), page, totalPages), "turquoise")
+	cb := NewCard().Title(e.i18n.Tf(MsgProjectCardTitleCount, len(projects)), "turquoise")
 	for i := start; i < end; i++ {
 		project := projects[i]
 		marker, buttonType := "◻", "default"
@@ -470,10 +484,8 @@ func (e *Engine) renderProjectListCard(sessionKey string, page int) (*Card, erro
 			fmt.Sprintf("#%d", i+1), buttonType, fmt.Sprintf("cmd:/project select %d", i+1),
 		)
 	}
-	cb.Buttons(controlNavButtons(e, "/project list", page, totalPages)...)
-	if totalPages > 1 {
-		cb.Note(e.i18n.Tf(MsgProjectPageHint, page, totalPages))
-	}
+	cb.ButtonsEqual(controlPaginationButtons(e, "/project list", page, totalPages)...)
+	cb.Buttons(e.cardBackButton())
 	return cb.Build(), nil
 }
 
@@ -496,11 +508,11 @@ func (e *Engine) renderChatListCard(sessionKey string, page int) (*Card, error) 
 		return nil, err
 	}
 	if len(chats) == 0 {
-		return e.simpleCard(e.i18n.Tf(MsgChatCardTitleProject, project.Name, 0, 1, 1), "turquoise", e.i18n.Tf(MsgChatEmpty, project.Name)), nil
+		return e.simpleCard(e.i18n.Tf(MsgChatCardTitleProject, project.Name, 0), "turquoise", e.i18n.Tf(MsgChatEmpty, project.Name)), nil
 	}
 	page, start, end, totalPages := pageWindow(len(chats), page)
 	activeID := sessions.GetOrCreateActive(sessionKey).GetAgentSessionID()
-	cb := NewCard().Title(e.i18n.Tf(MsgChatCardTitleProject, project.Name, len(chats), page, totalPages), "turquoise")
+	cb := NewCard().Title(e.i18n.Tf(MsgChatCardTitleProject, project.Name, len(chats)), "turquoise")
 	for i := start; i < end; i++ {
 		chat := chats[i]
 		marker, buttonType := "◻", "default"
@@ -512,11 +524,11 @@ func (e *Engine) renderChatListCard(sessionKey string, page int) (*Card, error) 
 			fmt.Sprintf("#%d", i+1), buttonType, "cmd:/chat bind "+chat.ID,
 		)
 	}
-	cb.Buttons(PrimaryBtn(e.i18n.T(MsgChatNewButton), "cmd:/chat new"))
-	cb.Buttons(controlNavButtons(e, "/chat list", page, totalPages)...)
-	if totalPages > 1 {
-		cb.Note(e.i18n.Tf(MsgChatPageHint, page, totalPages))
-	}
+	cb.ButtonsEqual(controlPaginationButtons(e, "/chat list", page, totalPages)...)
+	cb.ButtonsEqual(
+		PrimaryBtn(e.i18n.T(MsgChatNewButton), "cmd:/chat new"),
+		e.cardBackButton(),
+	)
 	return cb.Build(), nil
 }
 
@@ -589,7 +601,7 @@ func (e *Engine) renderChatHistoryCard(sessionKey string, requestedPage int, ref
 	cb.ButtonsEqual(prev, DisabledBtn(pageLabel), next)
 	cb.ButtonsEqual(
 		DefaultBtn(e.i18n.T(MsgChatHistoryRefreshButton), fmt.Sprintf("nav:/chat refresh %d", page.Page)),
-		PrimaryBtn(e.i18n.T(MsgChatHistoryLatestButton), "nav:/chat history latest"),
+		PrimaryBtn(e.i18n.T(MsgChatHistoryLatestButton), "nav:/chat latest"),
 		DefaultBtn(e.i18n.T(MsgChatHistoryChatsButton), "nav:/chat list 1"),
 	)
 	cb.Note(e.i18n.T(MsgChatHistoryPageHint))
@@ -617,16 +629,16 @@ func (e *Engine) clearChatHistoryPage(sessionKey string) {
 	delete(e.chatHistoryPages, sessionKey)
 }
 
-func controlNavButtons(e *Engine, command string, page, totalPages int) []CardButton {
-	var buttons []CardButton
+func controlPaginationButtons(e *Engine, command string, page, totalPages int) []CardButton {
+	prev := DisabledBtn(e.i18n.T(MsgCardPrev))
 	if page > 1 {
-		buttons = append(buttons, e.cardPrevButton(fmt.Sprintf("nav:%s %d", command, page-1)))
+		prev = e.cardPrevButton(fmt.Sprintf("nav:%s %d", command, page-1))
 	}
-	buttons = append(buttons, e.cardBackButton())
+	next := DisabledBtn(e.i18n.T(MsgCardNext))
 	if page < totalPages {
-		buttons = append(buttons, e.cardNextButton(fmt.Sprintf("nav:%s %d", command, page+1)))
+		next = e.cardNextButton(fmt.Sprintf("nav:%s %d", command, page+1))
 	}
-	return buttons
+	return []CardButton{prev, DisabledBtn(fmt.Sprintf("%d/%d", page, totalPages)), next}
 }
 
 func (e *Engine) selectedProjectRoot(sessionKey string) string {

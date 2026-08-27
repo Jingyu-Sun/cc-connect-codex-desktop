@@ -1452,8 +1452,8 @@ func TestCUJ_B13_ProjectChatPhoneControl(t *testing.T) {
 }
 
 // CUJ-B14 · After binding a Desktop chat, a phone user sees its latest
-// transcript page, can jump to an older page, refresh without losing that
-// page, and explicitly jump to newly appended messages.
+// transcript page, can reopen or refresh the current page without losing it,
+// and can refresh directly to newly appended messages.
 func TestCUJ_B14_ProjectChatPullHistory(t *testing.T) {
 	baseDir := t.TempDir()
 	root := filepath.Join(baseDir, "ai-trader")
@@ -1507,6 +1507,9 @@ func TestCUJ_B14_ProjectChatPullHistory(t *testing.T) {
 	if got := send("/chat history 1"); !strings.Contains(got, "1/3") || !strings.Contains(got, "desktop-history-01") {
 		t.Fatalf("page jump failed: %q", got)
 	}
+	if got := send("/chat current"); !strings.Contains(got, "1/3") || !strings.Contains(got, "desktop-history-01") {
+		t.Fatalf("current did not reopen the active history page: %q", got)
+	}
 	agent.mu.Lock()
 	for i := 15; i <= 19; i++ {
 		agent.history["chat-01"] = append(agent.history["chat-01"], HistoryEntry{
@@ -1514,11 +1517,14 @@ func TestCUJ_B14_ProjectChatPullHistory(t *testing.T) {
 		})
 	}
 	agent.mu.Unlock()
+	if got := send("/chat current"); !strings.Contains(got, "1/3") || strings.Contains(got, "desktop-history-19") {
+		t.Fatalf("current unexpectedly refreshed the transcript: %q", got)
+	}
 	if got := send("/chat refresh"); !strings.Contains(got, "1/4") || strings.Contains(got, "desktop-history-19") {
 		t.Fatalf("refresh did not preserve the prior page: %q", got)
 	}
-	if got := send("/chat history latest"); !strings.Contains(got, "4/4") || !strings.Contains(got, "desktop-history-19") {
-		t.Fatalf("latest-page jump failed: %q", got)
+	if got := send("/chat latest"); !strings.Contains(got, "4/4") || !strings.Contains(got, "desktop-history-19") {
+		t.Fatalf("latest did not refresh and jump to new messages: %q", got)
 	}
 }
 

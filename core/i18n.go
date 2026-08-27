@@ -748,12 +748,12 @@ var codexDesktopMessages = map[MsgKey]map[Language]string{
 		LangJapanese:           "Codex プロジェクト",
 		LangSpanish:            "Proyectos de Codex",
 	},
-	MsgProjectCardTitlePaged: {
-		LangEnglish:            "Codex projects · %d · %d/%d",
-		LangChinese:            "Codex 项目 · %d 个 · %d/%d",
-		LangTraditionalChinese: "Codex 專案 · %d 個 · %d/%d",
-		LangJapanese:           "Codex プロジェクト · %d · %d/%d",
-		LangSpanish:            "Proyectos de Codex · %d · %d/%d",
+	MsgProjectCardTitleCount: {
+		LangEnglish:            "Codex projects · %d",
+		LangChinese:            "Codex 项目 · %d 个",
+		LangTraditionalChinese: "Codex 專案 · %d 個",
+		LangJapanese:           "Codex プロジェクト · %d",
+		LangSpanish:            "Proyectos de Codex · %d",
 	},
 	MsgProjectCardItem: {
 		LangEnglish:            "%s **%s** · %d chats · %s\n`%s`",
@@ -763,11 +763,11 @@ var codexDesktopMessages = map[MsgKey]map[Language]string{
 		LangSpanish:            "%s **%s** · %d chats · %s\n`%s`",
 	},
 	MsgChatUsage: {
-		LangEnglish:            "Usage: `/chat list [page] | bind <number|id|title> | new [title] | current | history [page|latest] | refresh`",
-		LangChinese:            "用法：`/chat list [页码] | bind <序号|ID|标题> | new [标题] | current | history [页码|latest] | refresh`",
-		LangTraditionalChinese: "用法：`/chat list [頁碼] | bind <序號|ID|標題> | new [標題] | current | history [頁碼|latest] | refresh`",
-		LangJapanese:           "使い方：`/chat list [ページ] | bind <番号|ID|タイトル> | new [タイトル] | current | history [ページ|latest] | refresh`",
-		LangSpanish:            "Uso: `/chat list [página] | bind <número|id|título> | new [título] | current | history [página|latest] | refresh`",
+		LangEnglish:            "Usage: `/chat list [page] | bind <number|id|title> | new [title] | current | history [page|latest] | refresh | latest`",
+		LangChinese:            "用法：`/chat list [页码] | bind <序号|ID|标题> | new [标题] | current | history [页码|latest] | refresh | latest`",
+		LangTraditionalChinese: "用法：`/chat list [頁碼] | bind <序號|ID|標題> | new [標題] | current | history [頁碼|latest] | refresh | latest`",
+		LangJapanese:           "使い方：`/chat list [ページ] | bind <番号|ID|タイトル> | new [タイトル] | current | history [ページ|latest] | refresh | latest`",
+		LangSpanish:            "Uso: `/chat list [página] | bind <número|id|título> | new [título] | current | history [página|latest] | refresh | latest`",
 	},
 	MsgChatNoProject: {
 		LangEnglish:            "No project is selected. Use `/project list`, then `/project select <project>`.",
@@ -861,11 +861,11 @@ var codexDesktopMessages = map[MsgKey]map[Language]string{
 		LangSpanish:            "Chats de Codex",
 	},
 	MsgChatCardTitleProject: {
-		LangEnglish:            "%s · %d chats · %d/%d",
-		LangChinese:            "%s · %d 个对话 · %d/%d",
-		LangTraditionalChinese: "%s · %d 個對話 · %d/%d",
-		LangJapanese:           "%s · %d チャット · %d/%d",
-		LangSpanish:            "%s · %d chats · %d/%d",
+		LangEnglish:            "%s · %d chats",
+		LangChinese:            "%s · %d 个对话",
+		LangTraditionalChinese: "%s · %d 個對話",
+		LangJapanese:           "%s · %d チャット",
+		LangSpanish:            "%s · %d chats",
 	},
 	MsgChatCardItem: {
 		LangEnglish:            "%s **%s**\n`%s` · %s",
@@ -882,11 +882,11 @@ var codexDesktopMessages = map[MsgKey]map[Language]string{
 		LangSpanish:            "Nuevo chat",
 	},
 	MsgChatHistoryUsage: {
-		LangEnglish:            "Usage: `/chat history [page|latest]` or `/chat refresh`",
-		LangChinese:            "用法：`/chat history [页码|latest]` 或 `/chat refresh`",
-		LangTraditionalChinese: "用法：`/chat history [頁碼|latest]` 或 `/chat refresh`",
-		LangJapanese:           "使い方：`/chat history [ページ|latest]` または `/chat refresh`",
-		LangSpanish:            "Uso: `/chat history [página|latest]` o `/chat refresh`",
+		LangEnglish:            "Usage: `/chat current | history [page|latest] | refresh | latest`",
+		LangChinese:            "用法：`/chat current | history [页码|latest] | refresh | latest`",
+		LangTraditionalChinese: "用法：`/chat current | history [頁碼|latest] | refresh | latest`",
+		LangJapanese:           "使い方：`/chat current | history [ページ|latest] | refresh | latest`",
+		LangSpanish:            "Uso: `/chat current | history [página|latest] | refresh | latest`",
 	},
 	MsgChatHistoryNotSupported: {
 		LangEnglish:            "This agent cannot browse first-party chat history.",
@@ -952,11 +952,11 @@ var codexDesktopMessages = map[MsgKey]map[Language]string{
 		LangEnglish: "Chat list", LangChinese: "对话列表", LangTraditionalChinese: "對話列表", LangJapanese: "チャット一覧", LangSpanish: "Lista de chats",
 	},
 	MsgChatHistoryPageHint: {
-		LangEnglish:            "Use `/chat history <page>` to jump to a page. Refresh keeps the current page; Latest page jumps to new messages.",
-		LangChinese:            "使用 `/chat history <页码>` 跳转。刷新会停留在当前页；“最新页”会跳到新增消息。",
-		LangTraditionalChinese: "使用 `/chat history <頁碼>` 跳轉。重新整理會停留在目前頁；「最新頁」會跳到新增訊息。",
-		LangJapanese:           "`/chat history <ページ>` で移動できます。更新は現在ページを維持し、「最新ページ」は新しいメッセージへ移動します。",
-		LangSpanish:            "Usa `/chat history <página>` para saltar. Actualizar conserva la página; Última página muestra los mensajes nuevos.",
+		LangEnglish:            "Use `/chat history <page>` to jump to a page. Refresh keeps the current page; Latest page refreshes and jumps to new messages.",
+		LangChinese:            "使用 `/chat history <页码>` 跳转。刷新会停留在当前页；“最新页”会刷新并跳到新增消息。",
+		LangTraditionalChinese: "使用 `/chat history <頁碼>` 跳轉。重新整理會停留在目前頁；「最新頁」會重新整理並跳到新增訊息。",
+		LangJapanese:           "`/chat history <ページ>` で移動できます。更新は現在ページを維持し、「最新ページ」は更新して新しいメッセージへ移動します。",
+		LangSpanish:            "Usa `/chat history <página>` para saltar. Actualizar conserva la página; Última página actualiza y muestra los mensajes nuevos.",
 	},
 }
 
@@ -1013,7 +1013,7 @@ const (
 	MsgProjectCurrent             MsgKey = "project_current"
 	MsgProjectRootMissing         MsgKey = "project_root_missing"
 	MsgProjectCardTitle           MsgKey = "project_card_title"
-	MsgProjectCardTitlePaged      MsgKey = "project_card_title_paged"
+	MsgProjectCardTitleCount      MsgKey = "project_card_title_count"
 	MsgProjectCardItem            MsgKey = "project_card_item"
 	MsgChatUsage                  MsgKey = "chat_usage"
 	MsgChatNoProject              MsgKey = "chat_no_project"
@@ -1390,7 +1390,7 @@ var messages = map[MsgKey]map[Language]string{
 	MsgHelp: {
 		LangEnglish: "📖 Available Commands\n\n" +
 			"/project [list|select|current]\n  Browse Codex Desktop projects\n\n" +
-			"/chat [list|bind|new|current]\n  Browse and control Codex Desktop chats\n\n" +
+			"/chat [list|bind|new|current|history|refresh|latest]\n  Browse and control Codex Desktop chats\n\n" +
 			"/new [name]\n  Start a new session\n\n" +
 			"/list\n  List agent sessions\n\n" +
 			"/search <keyword>\n  Search sessions by name or ID\n\n" +
@@ -1436,7 +1436,7 @@ var messages = map[MsgKey]map[Language]string{
 			"Permission modes: default / edit / plan / yolo",
 		LangChinese: "📖 可用命令\n\n" +
 			"/project [list|select|current]\n  查看和选择 Codex Desktop 项目\n\n" +
-			"/chat [list|bind|new|current]\n  查看和控制 Codex Desktop 对话\n\n" +
+			"/chat [list|bind|new|current|history|refresh|latest]\n  查看和控制 Codex Desktop 对话\n\n" +
 			"/new [名称]\n  创建新会话\n\n" +
 			"/list\n  列出 Agent 会话列表\n\n" +
 			"/search <关键词>\n  搜索会话名称或 ID\n\n" +
@@ -1482,7 +1482,7 @@ var messages = map[MsgKey]map[Language]string{
 			"权限模式：default / edit / plan / yolo",
 		LangTraditionalChinese: "📖 可用命令\n\n" +
 			"/project [list|select|current]\n  查看和選擇 Codex Desktop 專案\n\n" +
-			"/chat [list|bind|new|current]\n  查看和控制 Codex Desktop 對話\n\n" +
+			"/chat [list|bind|new|current|history|refresh|latest]\n  查看和控制 Codex Desktop 對話\n\n" +
 			"/new [名稱]\n  建立新會話\n\n" +
 			"/list\n  列出 Agent 會話列表\n\n" +
 			"/search <關鍵詞>\n  搜尋會話名稱或 ID\n\n" +
@@ -1527,7 +1527,7 @@ var messages = map[MsgKey]map[Language]string{
 			"權限模式：default / edit / plan / yolo",
 		LangJapanese: "📖 利用可能なコマンド\n\n" +
 			"/project [list|select|current]\n  Codex Desktop プロジェクトの表示と選択\n\n" +
-			"/chat [list|bind|new|current]\n  Codex Desktop チャットの表示と操作\n\n" +
+			"/chat [list|bind|new|current|history|refresh|latest]\n  Codex Desktop チャットの表示と操作\n\n" +
 			"/new [名前]\n  新しいセッションを開始\n\n" +
 			"/list\n  エージェントセッション一覧\n\n" +
 			"/switch <番号>\n  リスト番号でセッションを切り替え\n\n" +
@@ -1571,7 +1571,7 @@ var messages = map[MsgKey]map[Language]string{
 			"権限モード: default / edit / plan / yolo",
 		LangSpanish: "📖 Comandos disponibles\n\n" +
 			"/project [list|select|current]\n  Ver y seleccionar proyectos de Codex Desktop\n\n" +
-			"/chat [list|bind|new|current]\n  Ver y controlar chats de Codex Desktop\n\n" +
+			"/chat [list|bind|new|current|history|refresh|latest]\n  Ver y controlar chats de Codex Desktop\n\n" +
 			"/new [nombre]\n  Iniciar una nueva sesión\n\n" +
 			"/list\n  Listar sesiones del agente\n\n" +
 			"/switch <número>\n  Reanudar sesión por su número en la lista\n\n" +

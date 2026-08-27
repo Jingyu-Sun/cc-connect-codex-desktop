@@ -12,10 +12,11 @@ import (
 )
 
 type projectChatTestAgent struct {
-	projects []AgentProjectInfo
-	chats    map[string][]AgentChatInfo
-	history  map[string][]HistoryEntry
-	running  bool
+	projects     []AgentProjectInfo
+	chats        map[string][]AgentChatInfo
+	history      map[string][]HistoryEntry
+	historyCache map[string][]HistoryEntry
+	running      bool
 
 	mu          sync.Mutex
 	lastResume  string
@@ -86,10 +87,17 @@ func (a *projectChatTestAgent) ListProjectChats(_ context.Context, rootPath stri
 	return append([]AgentChatInfo(nil), a.chats[rootPath]...), nil
 }
 
-func (a *projectChatTestAgent) GetProjectChatHistoryPage(_ context.Context, chatID string, page, pageSize int, _ bool) (AgentChatHistoryPage, error) {
+func (a *projectChatTestAgent) GetProjectChatHistoryPage(_ context.Context, chatID string, page, pageSize int, refresh bool) (AgentChatHistoryPage, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	entries := a.history[chatID]
+	if a.historyCache == nil {
+		a.historyCache = make(map[string][]HistoryEntry)
+	}
+	entries, cached := a.historyCache[chatID]
+	if refresh || !cached {
+		entries = append([]HistoryEntry(nil), a.history[chatID]...)
+		a.historyCache[chatID] = entries
+	}
 	totalPages := 0
 	if len(entries) > 0 {
 		totalPages = (len(entries) + pageSize - 1) / pageSize
@@ -208,6 +216,13 @@ func TestProjectChatCardsExposeStableFeishuActionsAndPagination(t *testing.T) {
 	if len(projectItems) != 1 || projectItems[0].BtnValue != "cmd:/project select 1" {
 		t.Fatalf("project card items = %+v", projectItems)
 	}
+	projectActions := cardActionRows(projectCard)
+	if len(projectActions) < 2 || len(projectActions[0].Buttons) != 3 || projectActions[0].Buttons[1].Text != "1/1" || !projectActions[0].Buttons[1].Disabled {
+		t.Fatalf("project pagination row = %+v", projectActions)
+	}
+	if projectCard.Header == nil || strings.Contains(projectCard.Header.Title, "1/1") {
+		t.Fatalf("project header should not contain pagination: %+v", projectCard.Header)
+	}
 
 	engine.workspaceBindings.Bind("project:test", "test:channel", "channel", root)
 	workspace := engine.workspacePool.GetOrCreate(normalizeWorkspacePath(root))
@@ -226,6 +241,13 @@ func TestProjectChatCardsExposeStableFeishuActionsAndPagination(t *testing.T) {
 	}
 	if chatItems[0].BtnValue != "cmd:/chat bind chat-01" {
 		t.Fatalf("first chat action = %q", chatItems[0].BtnValue)
+	}
+	chatActions := cardActionRows(chatCard)
+	if len(chatActions) < 2 || len(chatActions[0].Buttons) != 3 || chatActions[0].Buttons[1].Text != "1/2" || !chatActions[0].Buttons[1].Disabled {
+		t.Fatalf("chat pagination row = %+v", chatActions)
+	}
+	if chatCard.Header == nil || strings.Contains(chatCard.Header.Title, "1/2") {
+		t.Fatalf("chat header should not contain pagination: %+v", chatCard.Header)
 	}
 	values := cardButtonValues(chatCard)
 	if !stringSliceContains(values, "cmd:/chat new") || !stringSliceContains(values, "nav:/chat list 2") {
@@ -286,7 +308,7 @@ func TestChatHistoryCardRefreshKeepsPageAndLatestJumpsForward(t *testing.T) {
 	values := cardButtonValues(latest)
 	if !stringSliceContains(values, "nav:/chat history 2") ||
 		!stringSliceContains(values, "nav:/chat refresh 3") ||
-		!stringSliceContains(values, "nav:/chat history latest") {
+		!stringSliceContains(values, "nav:/chat latest") {
 		t.Fatalf("history card actions = %v", values)
 	}
 
@@ -302,7 +324,7 @@ func TestChatHistoryCardRefreshKeepsPageAndLatestJumpsForward(t *testing.T) {
 	if text := refreshed.RenderText(); !strings.Contains(text, "3/4") || strings.Contains(text, "history-19") {
 		t.Fatalf("refresh did not preserve numeric page: %q", text)
 	}
-	newLatest := engine.handleCardNav("nav:/chat history latest", sessionKey)
+	newLatest := engine.handleCardNav("nav:/chat latest", sessionKey)
 	if text := newLatest.RenderText(); !strings.Contains(text, "4/4") || !strings.Contains(text, "history-19") {
 		t.Fatalf("latest action did not jump forward: %q", text)
 	}
@@ -426,8 +448,9 @@ func newProjectChatTestData(root string, count int) (*projectChatTestAgent, []Ag
 			ChatCount:  count,
 			ModifiedAt: chats[0].ModifiedAt,
 		}},
-		chats:   map[string][]AgentChatInfo{root: chats},
-		history: make(map[string][]HistoryEntry),
+		chats:        map[string][]AgentChatInfo{root: chats},
+		history:      make(map[string][]HistoryEntry),
+		historyCache: make(map[string][]HistoryEntry),
 	}
 	return agent, chats
 }

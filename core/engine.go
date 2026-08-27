@@ -12023,17 +12023,18 @@ func (e *Engine) handleCardNav(action string, sessionKey string) *Card {
 		return card
 	case "/chat":
 		fields := strings.Fields(args)
-		if len(fields) > 0 && (fields[0] == "history" || fields[0] == "refresh") {
+		if len(fields) > 0 && (fields[0] == "current" || fields[0] == "history" || fields[0] == "refresh" || fields[0] == "latest") {
 			page := 0
-			if fields[0] == "refresh" {
+			refresh := fields[0] == "refresh" || fields[0] == "latest"
+			if fields[0] == "current" || fields[0] == "refresh" {
 				page = e.lastChatHistoryPage(sessionKey)
 			}
-			if len(fields) > 1 && !strings.EqualFold(fields[1], "latest") {
+			if len(fields) > 1 && fields[0] != "latest" && !strings.EqualFold(fields[1], "latest") {
 				if n, err := strconv.Atoi(fields[1]); err == nil && n > 0 {
 					page = n
 				}
 			}
-			card, err := e.renderChatHistoryCard(sessionKey, page, fields[0] == "refresh", "")
+			card, err := e.renderChatHistoryCard(sessionKey, page, refresh, "")
 			if err != nil {
 				return e.simpleCard(e.i18n.T(MsgChatHistoryCardTitle), "red", err.Error())
 			}
