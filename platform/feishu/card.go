@@ -330,12 +330,12 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 				value["session_key"] = sessionKey
 			}
 			button := map[string]any{
-				"tag":         "button",
-				"text":        plainText(e.SubmitText),
-				"type":        "primary",
-				"name":        e.SubmitName,
-				"action_type": "form_submit",
-				"value":       value,
+				"tag":              "button",
+				"text":             plainText(e.SubmitText),
+				"type":             "primary",
+				"name":             e.SubmitName,
+				"form_action_type": "submit",
+				"value":            value,
 			}
 			if e.Disabled {
 				button["disabled"] = true

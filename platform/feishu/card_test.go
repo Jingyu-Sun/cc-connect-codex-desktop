@@ -220,12 +220,15 @@ func TestRenderCardMap_ChatMessageInputUsesFormSubmit(t *testing.T) {
 	rendered := string(raw)
 	for _, want := range []string{
 		`"tag":"form"`, `"tag":"input"`, `"name":"chat_message"`,
-		`"name":"chat_message_submit"`, `"action_type":"form_submit"`,
+		`"name":"chat_message_submit"`, `"form_action_type":"submit"`,
 		`"action":"submit:/chat message"`, `"session_key":"feishu:oc_chat:ou_user"`,
 	} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("rendered chat form missing %q: %s", want, rendered)
 		}
+	}
+	if strings.Contains(rendered, `"action_type":"form_submit"`) {
+		t.Fatalf("rendered chat form uses obsolete form submit field: %s", rendered)
 	}
 }
 
