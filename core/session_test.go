@@ -43,6 +43,47 @@ func TestSessionManager_NewSession(t *testing.T) {
 	}
 }
 
+func TestSessionManager_DiscardActiveUnstartedSession(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "sessions.json")
+	sm := NewSessionManager(storePath)
+	first := sm.SwitchToAgentSession("user1", "chat-1", "codex", "first")
+	sm.SwitchToAgentSession("user1", "chat-2", "codex", "second")
+	if _, err := sm.SwitchSession("user1", first.ID); err != nil {
+		t.Fatalf("switch to first: %v", err)
+	}
+	pending := sm.NewSession("user1", "")
+	sm = NewSessionManager(storePath)
+
+	if !sm.DiscardActiveUnstartedSession("user1") {
+		t.Fatal("empty unstarted session was not discarded")
+	}
+	if got := sm.ActiveSessionID("user1"); got != first.ID {
+		t.Fatalf("active session = %q, want previous %q", got, first.ID)
+	}
+	if got := len(sm.ListSessions("user1")); got != 2 {
+		t.Fatalf("session count = %d, want 2", got)
+	}
+	for _, session := range sm.ListSessions("user1") {
+		if session.ID == pending.ID {
+			t.Fatalf("discarded session %q still exists", pending.ID)
+		}
+	}
+}
+
+func TestSessionManager_DoesNotDiscardNewSessionAfterUserMessage(t *testing.T) {
+	sm := NewSessionManager("")
+	sm.SwitchToAgentSession("user1", "chat-1", "codex", "first")
+	pending := sm.NewSession("user1", "")
+	pending.TouchUserActivity()
+
+	if sm.DiscardActiveUnstartedSession("user1") {
+		t.Fatal("session with submitted user activity was discarded")
+	}
+	if got := sm.ActiveSessionID("user1"); got != pending.ID {
+		t.Fatalf("active session = %q, want pending %q", got, pending.ID)
+	}
+}
+
 func TestSessionManager_NewSideSession(t *testing.T) {
 	sm := NewSessionManager("")
 	main := sm.GetOrCreateActive("user1")
@@ -1117,4 +1158,3 @@ func TestKnownAgentSessionIDs_ResetAllSessionsBug(t *testing.T) {
 		t.Fatalf("filterOwnedSessions returned %d, want 3", len(filtered))
 	}
 }
-

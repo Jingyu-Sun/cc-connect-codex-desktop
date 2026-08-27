@@ -293,8 +293,8 @@ func TestProjectChatCardsExposeStableFeishuActionsAndPagination(t *testing.T) {
 	if !stringSliceContains(values, "cmd:/chat new") || !stringSliceContains(values, "nav:/chat list 2") || !stringSliceContains(values, "nav:/project list 1") {
 		t.Fatalf("chat card actions = %v", values)
 	}
-	if button, ok := cardButtonByText(chatCard, "新建对话"); !ok || button.Extra["refresh_action"] != "nav:/chat list 1" {
-		t.Fatalf("new-chat button does not refresh its source card: %+v, found=%v", button, ok)
+	if button, ok := cardButtonByText(chatCard, "新建对话"); !ok || button.Extra["refresh_action"] != "nav:/chat latest" {
+		t.Fatalf("new-chat button does not open the new chat detail card: %+v, found=%v", button, ok)
 	}
 	if button, ok := cardButtonByText(chatCard, "查看"); !ok || !button.Disabled {
 		t.Fatalf("chat View button before binding = %+v, found=%v", button, ok)
@@ -304,7 +304,7 @@ func TestProjectChatCardsExposeStableFeishuActionsAndPagination(t *testing.T) {
 	}
 }
 
-func TestChatListCardNewButtonAddsBoundPendingChatAndOpensComposer(t *testing.T) {
+func TestChatListCardNewButtonOpensComposerAndBackDiscardsEmptyChat(t *testing.T) {
 	baseDir := t.TempDir()
 	root := filepath.Join(baseDir, "ai-trader")
 	if err := os.MkdirAll(root, 0o755); err != nil {
@@ -325,13 +325,18 @@ func TestChatListCardNewButtonAddsBoundPendingChatAndOpensComposer(t *testing.T)
 	workspace.agent = agent
 	workspace.sessions = workspaceSessions
 	workspace.mu.Unlock()
+	previous := workspaceSessions.SwitchToAgentSession(sessionKey, "chat-01", agent.Name(), "Conversation 01")
+	workspaceSessions.SwitchToAgentSession(sessionKey, "chat-03", agent.Name(), "Conversation 03")
+	if _, err := workspaceSessions.SwitchSession(sessionKey, previous.ID); err != nil {
+		t.Fatalf("restore older active chat before new: %v", err)
+	}
 
 	initial, err := engine.renderChatListCard(sessionKey, 1)
 	if err != nil {
 		t.Fatalf("render initial chat list: %v", err)
 	}
 	newButton, ok := cardButtonByText(initial, "新建对话")
-	if !ok || newButton.Extra["refresh_action"] != "nav:/chat list 1" {
+	if !ok || newButton.Extra["refresh_action"] != "nav:/chat latest" {
 		t.Fatalf("new-chat button = %+v, found=%v", newButton, ok)
 	}
 
@@ -343,25 +348,7 @@ func TestChatListCardNewButtonAddsBoundPendingChatAndOpensComposer(t *testing.T)
 		t.Fatalf("card-origin new chat sent redundant confirmation: %v", sent)
 	}
 
-	pendingList, err := engine.renderChatListCard(sessionKey, 1)
-	if err != nil {
-		t.Fatalf("render pending chat list: %v", err)
-	}
-	if pendingList.Header == nil || !strings.Contains(pendingList.Header.Title, "4 个对话") {
-		t.Fatalf("pending chat was not included in list count: %+v", pendingList.Header)
-	}
-	items := cardListItems(pendingList)
-	if len(items) != 4 || !strings.HasPrefix(items[0].Text, "▶") ||
-		!strings.Contains(items[0].Text, "新对话") || !strings.Contains(items[0].Text, "等待第一条消息") ||
-		items[0].BtnType != "primary" {
-		t.Fatalf("pending chat list item = %+v", items)
-	}
-	viewButton, ok := cardButtonByText(pendingList, "查看")
-	if !ok || viewButton.Disabled || viewButton.Value != "nav:/chat latest" {
-		t.Fatalf("pending chat View button = %+v, found=%v", viewButton, ok)
-	}
-
-	detail := engine.handleCardNav(viewButton.Value, sessionKey)
+	detail := engine.handleCardNav(newButton.Extra["refresh_action"], sessionKey)
 	if detail == nil || detail.Header == nil || !strings.Contains(detail.Header.Title, "新对话") ||
 		!strings.Contains(detail.RenderText(), "尚未发送第一条消息") {
 		t.Fatalf("pending chat detail = %#v", detail)
@@ -377,6 +364,20 @@ func TestChatListCardNewButtonAddsBoundPendingChatAndOpensComposer(t *testing.T)
 	platform.mu.Unlock()
 	if len(repliedCards) != 1 || len(cardTextInputs(repliedCards[0])) != 1 {
 		t.Fatalf("/chat current did not open the pending chat detail card: %+v", repliedCards)
+	}
+
+	list := engine.handleCardNav("nav:/chat list 1", sessionKey)
+	if list == nil || list.Header == nil || !strings.Contains(list.Header.Title, "3 个对话") {
+		t.Fatalf("chat list after abandoning empty chat = %#v", list)
+	}
+	if items := cardListItems(list); len(items) != 3 || !strings.HasPrefix(items[0].Text, "▶") {
+		t.Fatalf("chat list retained a pending row or did not restore the previous chat: %+v", items)
+	}
+	if got := workspaceSessions.GetOrCreateActive(sessionKey).GetAgentSessionID(); got != "chat-01" {
+		t.Fatalf("active chat after abandoning empty chat = %q, want chat-01", got)
+	}
+	if got := len(workspaceSessions.ListSessions(sessionKey)); got != 2 {
+		t.Fatalf("local session count after abandoning empty chat = %d, want 2", got)
 	}
 }
 

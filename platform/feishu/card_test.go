@@ -256,7 +256,7 @@ func TestRenderCardMap_ListItemCarriesRefreshAction(t *testing.T) {
 
 func TestRenderCardMap_ActionButtonCarriesRefreshAction(t *testing.T) {
 	button := core.DefaultBtn("New chat", "cmd:/chat new")
-	button.Extra = map[string]string{"refresh_action": "nav:/chat list 1"}
+	button.Extra = map[string]string{"refresh_action": "nav:/chat latest"}
 	card := core.NewCard().Buttons(button).Build()
 	raw, err := json.Marshal(renderCardMap(card, "feishu:oc_chat:ou_user"))
 	if err != nil {
@@ -264,7 +264,7 @@ func TestRenderCardMap_ActionButtonCarriesRefreshAction(t *testing.T) {
 	}
 	rendered := string(raw)
 	for _, want := range []string{
-		`"action":"cmd:/chat new"`, `"refresh_action":"nav:/chat list 1"`,
+		`"action":"cmd:/chat new"`, `"refresh_action":"nav:/chat latest"`,
 		`"session_key":"feishu:oc_chat:ou_user"`,
 	} {
 		if !strings.Contains(rendered, want) {

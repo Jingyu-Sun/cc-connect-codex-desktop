@@ -895,20 +895,6 @@ var codexDesktopMessages = map[MsgKey]map[Language]string{
 		LangJapanese:           "新しいチャット",
 		LangSpanish:            "Chat nuevo",
 	},
-	MsgChatPendingStatus: {
-		LangEnglish:            "Waiting for the first message",
-		LangChinese:            "等待第一条消息",
-		LangTraditionalChinese: "等待第一則訊息",
-		LangJapanese:           "最初のメッセージを待機中",
-		LangSpanish:            "Esperando el primer mensaje",
-	},
-	MsgChatPendingBadge: {
-		LangEnglish:            "New",
-		LangChinese:            "新",
-		LangTraditionalChinese: "新",
-		LangJapanese:           "新規",
-		LangSpanish:            "Nuevo",
-	},
 	MsgProjectBackHelpButton: {
 		LangEnglish:            "← Back to Help",
 		LangChinese:            "← 返回帮助",
@@ -1107,8 +1093,6 @@ const (
 	MsgChatNewButton               MsgKey = "chat_new_button"
 	MsgChatViewButton              MsgKey = "chat_view_button"
 	MsgChatPendingTitle            MsgKey = "chat_pending_title"
-	MsgChatPendingStatus           MsgKey = "chat_pending_status"
-	MsgChatPendingBadge            MsgKey = "chat_pending_badge"
 	MsgProjectBackHelpButton       MsgKey = "project_back_help_button"
 	MsgChatBackProjectsButton      MsgKey = "chat_back_projects_button"
 	MsgChatHistoryUsage            MsgKey = "chat_history_usage"

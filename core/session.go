@@ -25,11 +25,12 @@ const ExplicitActivationTTL = 7 * 24 * time.Hour
 
 // Session tracks one conversation between a user and the agent.
 type Session struct {
-	ID                  string         `json:"id"`
-	Name                string         `json:"name"`
-	AgentSessionID      string         `json:"agent_session_id"`
-	AgentType           string         `json:"agent_type,omitempty"`
-	PastAgentSessionIDs []string       `json:"past_agent_session_ids,omitempty"`
+	ID                  string   `json:"id"`
+	Name                string   `json:"name"`
+	PreviousSessionID   string   `json:"previous_session_id,omitempty"`
+	AgentSessionID      string   `json:"agent_session_id"`
+	AgentType           string   `json:"agent_type,omitempty"`
+	PastAgentSessionIDs []string `json:"past_agent_session_ids,omitempty"`
 	// ActiveProvider is the agent provider name that was active when this
 	// session last took a turn. It is restored before --resume so that a
 	// cc-connect process restart does not silently drop a user's
@@ -383,6 +384,54 @@ func (sm *SessionManager) NewSession(userKey, name string) *Session {
 	return s
 }
 
+// DiscardActiveUnstartedSession removes a newly prepared local session that
+// never received a user message and never acquired an agent session ID. The
+// previously active session, if any, becomes active again.
+func (sm *SessionManager) DiscardActiveUnstartedSession(userKey string) bool {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+
+	activeID := sm.activeSession[userKey]
+	active := sm.sessions[activeID]
+	if active == nil {
+		return false
+	}
+	previousID, discardable := active.discardTargetIfUnstarted()
+	if !discardable {
+		return false
+	}
+
+	delete(sm.sessions, activeID)
+	ids := sm.userSessions[userKey]
+	remaining := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != activeID {
+			remaining = append(remaining, id)
+		}
+	}
+	if len(remaining) == 0 {
+		delete(sm.userSessions, userKey)
+		delete(sm.activeSession, userKey)
+	} else {
+		sm.userSessions[userKey] = remaining
+		if _, ok := sm.sessions[previousID]; ok {
+			sm.activeSession[userKey] = previousID
+		} else {
+			sm.activeSession[userKey] = remaining[len(remaining)-1]
+		}
+	}
+	sm.saveLocked()
+	return true
+}
+
+func (s *Session) discardTargetIfUnstarted() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name := strings.TrimSpace(s.Name)
+	return s.PreviousSessionID, s.AgentSessionID == "" && s.LastUserActivity.IsZero() && len(s.History) == 0 &&
+		!s.busy && name != "default"
+}
+
 // NewSideSession registers a new session for userKey without changing the active
 // session. Used for isolated one-off runs (e.g. cron with session_mode=new_per_run)
 // so the user's current chat remains the default target for normal messages.
@@ -407,10 +456,11 @@ func (sm *SessionManager) createLocked(userKey, name string) *Session {
 	id := sm.nextID()
 	now := time.Now()
 	s := &Session{
-		ID:        id,
-		Name:      name,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:                id,
+		Name:              name,
+		PreviousSessionID: sm.activeSession[userKey],
+		CreatedAt:         now,
+		UpdatedAt:         now,
 	}
 	sm.sessions[id] = s
 	sm.activeSession[userKey] = id
@@ -682,6 +732,7 @@ func (sm *SessionManager) saveLocked() {
 		snapSessions[id] = &Session{
 			ID:                  s.ID,
 			Name:                s.Name,
+			PreviousSessionID:   s.PreviousSessionID,
 			AgentSessionID:      agentSID,
 			AgentType:           s.AgentType,
 			PastAgentSessionIDs: append([]string(nil), s.PastAgentSessionIDs...),
@@ -876,7 +927,7 @@ func (sm *SessionManager) PruneDuplicateSessions(mergeHistory bool) PruneResult 
 	defer sm.mu.Unlock()
 
 	// Group sessions by baseChat
-	chatSessions := make(map[string][]*Session) // baseChat -> sessions
+	chatSessions := make(map[string][]*Session)  // baseChat -> sessions
 	sessionToBaseChat := make(map[string]string) // session.ID -> baseChat
 
 	for userKey, sessionIDs := range sm.userSessions {
