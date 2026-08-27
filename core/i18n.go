@@ -888,6 +888,20 @@ var codexDesktopMessages = map[MsgKey]map[Language]string{
 		LangJapanese:           "表示",
 		LangSpanish:            "Ver",
 	},
+	MsgProjectBackHelpButton: {
+		LangEnglish:            "← Back to Help",
+		LangChinese:            "← 返回帮助",
+		LangTraditionalChinese: "← 返回說明",
+		LangJapanese:           "← ヘルプに戻る",
+		LangSpanish:            "← Volver a Ayuda",
+	},
+	MsgChatBackProjectsButton: {
+		LangEnglish:            "← Back to projects",
+		LangChinese:            "← 返回项目列表",
+		LangTraditionalChinese: "← 返回專案列表",
+		LangJapanese:           "← プロジェクト一覧に戻る",
+		LangSpanish:            "← Volver a proyectos",
+	},
 	MsgChatHistoryUsage: {
 		LangEnglish:            "Usage: `/chat current | history [page|latest] | refresh | latest`",
 		LangChinese:            "用法：`/chat current | history [页码|latest] | refresh | latest`",
@@ -1040,6 +1054,8 @@ const (
 	MsgChatCardItem               MsgKey = "chat_card_item"
 	MsgChatNewButton              MsgKey = "chat_new_button"
 	MsgChatViewButton             MsgKey = "chat_view_button"
+	MsgProjectBackHelpButton      MsgKey = "project_back_help_button"
+	MsgChatBackProjectsButton     MsgKey = "chat_back_projects_button"
 	MsgChatHistoryUsage           MsgKey = "chat_history_usage"
 	MsgChatHistoryNotSupported    MsgKey = "chat_history_not_supported"
 	MsgChatHistoryNoBound         MsgKey = "chat_history_no_bound"

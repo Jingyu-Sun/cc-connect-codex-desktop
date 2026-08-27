@@ -1423,21 +1423,10 @@ func serializeCard(c *Card) map[string]any {
 			}
 			elements = append(elements, m)
 		case CardListItem:
-			item := map[string]any{
+			elements = append(elements, map[string]any{
 				"type": "list_item", "text": e.Text,
 				"btn_text": e.BtnText, "btn_type": e.BtnType, "btn_value": e.BtnValue,
-			}
-			if len(e.ExtraButtons) > 0 {
-				buttons := make([]map[string]any, 0, len(e.ExtraButtons))
-				for _, button := range e.ExtraButtons {
-					buttons = append(buttons, map[string]any{
-						"text": button.Text, "btn_type": button.Type, "value": button.Value,
-						"extra": button.Extra, "disabled": button.Disabled,
-					})
-				}
-				item["extra_buttons"] = buttons
-			}
-			elements = append(elements, item)
+			})
 		case CardSelect:
 			var opts []map[string]string
 			for _, o := range e.Options {

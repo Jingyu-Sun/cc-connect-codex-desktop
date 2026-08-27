@@ -467,14 +467,16 @@ func (e *Engine) renderChatListText(sessionKey string, project AgentProjectInfo,
 func (e *Engine) renderProjectListCard(sessionKey string, page int) (*Card, error) {
 	provider, ok := e.agent.(ProjectChatProvider)
 	if !ok {
-		return e.simpleCard(e.i18n.T(MsgProjectCardTitle), "turquoise", e.i18n.T(MsgProjectNotSupported)), nil
+		return NewCard().Title(e.i18n.T(MsgProjectCardTitle), "turquoise").
+			Markdown(e.i18n.T(MsgProjectNotSupported)).Buttons(e.projectListBackButton()).Build(), nil
 	}
 	projects, err := provider.ListProjects(e.ctx)
 	if err != nil {
 		return nil, err
 	}
 	if len(projects) == 0 {
-		return e.simpleCard(e.i18n.T(MsgProjectCardTitle), "turquoise", e.i18n.T(MsgProjectEmpty)), nil
+		return NewCard().Title(e.i18n.T(MsgProjectCardTitle), "turquoise").
+			Markdown(e.i18n.T(MsgProjectEmpty)).Buttons(e.projectListBackButton()).Build(), nil
 	}
 	page, start, end, totalPages := pageWindow(len(projects), page)
 	selectedRoot := e.selectedProjectRoot(sessionKey)
@@ -492,33 +494,49 @@ func (e *Engine) renderProjectListCard(sessionKey string, page int) (*Card, erro
 		)
 	}
 	cb.ButtonsEqual(controlPaginationButtons(e, "/project list", page, totalPages)...)
-	cb.Buttons(e.cardBackButton())
+	chatsButton := DisabledBtn(e.i18n.T(MsgChatHistoryChatsButton))
+	if selectedRoot != "" {
+		chatsButton = PrimaryBtn(e.i18n.T(MsgChatHistoryChatsButton), "nav:/chat list 1")
+	}
+	cb.ButtonsEqual(chatsButton, e.projectListBackButton())
 	return cb.Build(), nil
 }
 
 func (e *Engine) renderChatListCard(sessionKey string, page int) (*Card, error) {
 	provider, ok := e.agent.(ProjectChatProvider)
 	if !ok {
-		return e.simpleCard(e.i18n.T(MsgChatCardTitle), "turquoise", e.i18n.T(MsgProjectNotSupported)), nil
+		return NewCard().Title(e.i18n.T(MsgChatCardTitle), "turquoise").
+			Markdown(e.i18n.T(MsgProjectNotSupported)).Buttons(e.chatListBackButton(sessionKey)).Build(), nil
 	}
 	project, ok := e.currentAgentProject(extractWorkspaceChannelKey(sessionKey), provider)
 	if !ok {
-		return e.simpleCard(e.i18n.T(MsgChatCardTitle), "turquoise", e.i18n.T(MsgChatNoProject)), nil
+		return NewCard().Title(e.i18n.T(MsgChatCardTitle), "turquoise").
+			Markdown(e.i18n.T(MsgChatNoProject)).Buttons(e.chatListBackButton(sessionKey)).Build(), nil
 	}
 	agent, sessions := e.sessionContextForKey(sessionKey)
 	workspaceProvider, ok := agent.(ProjectChatProvider)
 	if !ok {
-		return e.simpleCard(e.i18n.T(MsgChatCardTitle), "turquoise", e.i18n.T(MsgProjectNotSupported)), nil
+		return NewCard().Title(e.i18n.T(MsgChatCardTitle), "turquoise").
+			Markdown(e.i18n.T(MsgProjectNotSupported)).Buttons(e.chatListBackButton(sessionKey)).Build(), nil
 	}
 	chats, err := workspaceProvider.ListProjectChats(e.ctx, project.RootPath)
 	if err != nil {
 		return nil, err
 	}
 	if len(chats) == 0 {
-		return e.simpleCard(e.i18n.Tf(MsgChatCardTitleProject, project.Name, 0), "turquoise", e.i18n.Tf(MsgChatEmpty, project.Name)), nil
+		return NewCard().Title(e.i18n.Tf(MsgChatCardTitleProject, project.Name, 0), "turquoise").
+			Markdown(e.i18n.Tf(MsgChatEmpty, project.Name)).
+			ButtonsEqual(PrimaryBtn(e.i18n.T(MsgChatNewButton), "cmd:/chat new"), e.chatListBackButton(sessionKey)).Build(), nil
 	}
 	page, start, end, totalPages := pageWindow(len(chats), page)
 	activeID := sessions.GetOrCreateActive(sessionKey).GetAgentSessionID()
+	hasBoundChat := false
+	for _, chat := range chats {
+		if chat.ID == activeID {
+			hasBoundChat = true
+			break
+		}
+	}
 	cb := NewCard().Title(e.i18n.Tf(MsgChatCardTitleProject, project.Name, len(chats)), "turquoise")
 	for i := start; i < end; i++ {
 		chat := chats[i]
@@ -526,25 +544,52 @@ func (e *Engine) renderChatListCard(sessionKey string, page int) (*Card, error) 
 		if chat.ID == activeID {
 			marker, buttonType = "▶", "primary"
 		}
-		desc := e.i18n.Tf(MsgChatCardItem, marker, truncateControlTitle(chat.Title), shortAgentID(chat.ID), formatControlTime(chat.ModifiedAt))
-		extra := map[string]string{"refresh_action": fmt.Sprintf("nav:/chat list %d", page)}
-		if chat.ID == activeID {
-			cb.ListItemBtnExtraActions(
-				desc, fmt.Sprintf("#%d", i+1), buttonType, "cmd:/chat bind "+chat.ID, extra,
-				DefaultBtn(e.i18n.T(MsgChatViewButton), "nav:/chat latest"),
-			)
-			continue
-		}
 		cb.ListItemBtnExtra(
-			desc, fmt.Sprintf("#%d", i+1), buttonType, "cmd:/chat bind "+chat.ID, extra,
+			e.i18n.Tf(MsgChatCardItem, marker, truncateControlTitle(chat.Title), shortAgentID(chat.ID), formatControlTime(chat.ModifiedAt)),
+			fmt.Sprintf("#%d", i+1), buttonType, "cmd:/chat bind "+chat.ID,
+			map[string]string{"refresh_action": fmt.Sprintf("nav:/chat list %d", page)},
 		)
 	}
 	cb.ButtonsEqual(controlPaginationButtons(e, "/chat list", page, totalPages)...)
+	viewButton := DisabledBtn(e.i18n.T(MsgChatViewButton))
+	if hasBoundChat {
+		viewButton = PrimaryBtn(e.i18n.T(MsgChatViewButton), "nav:/chat latest")
+	}
 	cb.ButtonsEqual(
-		PrimaryBtn(e.i18n.T(MsgChatNewButton), "cmd:/chat new"),
-		e.cardBackButton(),
+		viewButton,
+		DefaultBtn(e.i18n.T(MsgChatNewButton), "cmd:/chat new"),
+		e.chatListBackButton(sessionKey),
 	)
 	return cb.Build(), nil
+}
+
+func (e *Engine) projectListBackButton() CardButton {
+	return DefaultBtn(e.i18n.T(MsgProjectBackHelpButton), "nav:/help")
+}
+
+func (e *Engine) chatListBackButton(sessionKey string) CardButton {
+	return DefaultBtn(e.i18n.T(MsgChatBackProjectsButton), fmt.Sprintf("nav:/project list %d", e.selectedProjectListPage(sessionKey)))
+}
+
+func (e *Engine) selectedProjectListPage(sessionKey string) int {
+	selectedRoot := e.selectedProjectRoot(sessionKey)
+	if selectedRoot == "" {
+		return 1
+	}
+	provider, ok := e.agent.(ProjectChatProvider)
+	if !ok {
+		return 1
+	}
+	projects, err := provider.ListProjects(e.ctx)
+	if err != nil {
+		return 1
+	}
+	for i, project := range projects {
+		if normalizeWorkspacePath(project.RootPath) == selectedRoot {
+			return i/desktopControlPageSize + 1
+		}
+	}
+	return 1
 }
 
 func (e *Engine) renderChatHistoryCard(sessionKey string, requestedPage int, refresh bool, notice string) (*Card, error) {

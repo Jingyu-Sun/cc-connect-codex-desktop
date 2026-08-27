@@ -236,6 +236,20 @@ func TestProjectChatCardsExposeStableFeishuActionsAndPagination(t *testing.T) {
 	if projectCard.Header == nil || strings.Contains(projectCard.Header.Title, "1/3") {
 		t.Fatalf("project header should not contain pagination: %+v", projectCard.Header)
 	}
+	if button, ok := cardButtonByText(projectCard, "对话列表"); !ok || !button.Disabled {
+		t.Fatalf("project chat-list button before selection = %+v, found=%v", button, ok)
+	}
+	if button, ok := cardButtonByText(projectCard, "← 返回帮助"); !ok || button.Value != "nav:/help" {
+		t.Fatalf("project back button = %+v, found=%v", button, ok)
+	}
+	pageThreeRoot := agent.projects[20].RootPath
+	if err := os.MkdirAll(pageThreeRoot, 0o755); err != nil {
+		t.Fatalf("create page-three project root: %v", err)
+	}
+	engine.workspaceBindings.Bind("project:test", "test:channel", "channel", pageThreeRoot)
+	if button := engine.chatListBackButton("test:channel:user"); button.Value != "nav:/project list 3" {
+		t.Fatalf("chat back button did not retain selected project page: %+v", button)
+	}
 
 	engine.workspaceBindings.Bind("project:test", "test:channel", "channel", root)
 	workspace := engine.workspacePool.GetOrCreate(normalizeWorkspacePath(root))
@@ -266,8 +280,14 @@ func TestProjectChatCardsExposeStableFeishuActionsAndPagination(t *testing.T) {
 		t.Fatalf("chat binding does not refresh its source card: %+v", chatItems[0].Extra)
 	}
 	values := cardButtonValues(chatCard)
-	if !stringSliceContains(values, "cmd:/chat new") || !stringSliceContains(values, "nav:/chat list 2") {
+	if !stringSliceContains(values, "cmd:/chat new") || !stringSliceContains(values, "nav:/chat list 2") || !stringSliceContains(values, "nav:/project list 1") {
 		t.Fatalf("chat card actions = %v", values)
+	}
+	if button, ok := cardButtonByText(chatCard, "查看"); !ok || !button.Disabled {
+		t.Fatalf("chat View button before binding = %+v, found=%v", button, ok)
+	}
+	if button, ok := cardButtonByText(chatCard, "← 返回项目列表"); !ok || button.Value != "nav:/project list 1" {
+		t.Fatalf("chat back button = %+v, found=%v", button, ok)
 	}
 }
 
@@ -308,6 +328,12 @@ func TestProjectChatCardsReflectSelectionAndBindingAfterCommands(t *testing.T) {
 	if len(projectItems) == 0 || projectItems[0].BtnType != "primary" || !strings.HasPrefix(projectItems[0].Text, "▶") {
 		t.Fatalf("selected project is not highlighted: %+v", projectItems)
 	}
+	if button, ok := cardButtonByText(projectCard, "对话列表"); !ok || button.Disabled || button.Value != "nav:/chat list 1" {
+		t.Fatalf("selected project chat-list button = %+v, found=%v", button, ok)
+	}
+	if navigated := engine.handleCardNav("nav:/chat list 1", sessionKey); navigated == nil || navigated.Header == nil || !strings.Contains(navigated.Header.Title, "ai-trader") {
+		t.Fatalf("project card did not navigate in place to chat list: %#v", navigated)
+	}
 
 	chatCard, err := engine.renderChatListCard(sessionKey, 2)
 	if err != nil {
@@ -320,8 +346,11 @@ func TestProjectChatCardsReflectSelectionAndBindingAfterCommands(t *testing.T) {
 	if chatItems[0].Extra["refresh_action"] != "nav:/chat list 2" {
 		t.Fatalf("bound chat refresh action lost its page: %+v", chatItems[0].Extra)
 	}
-	if len(chatItems[0].ExtraButtons) != 1 || chatItems[0].ExtraButtons[0].Text != "查看" || chatItems[0].ExtraButtons[0].Value != "nav:/chat latest" {
-		t.Fatalf("bound chat view action = %+v", chatItems[0].ExtraButtons)
+	if button, ok := cardButtonByText(chatCard, "查看"); !ok || button.Disabled || button.Value != "nav:/chat latest" {
+		t.Fatalf("bound chat View button = %+v, found=%v", button, ok)
+	}
+	if button, ok := cardButtonByText(chatCard, "← 返回项目列表"); !ok || button.Value != "nav:/project list 1" {
+		t.Fatalf("bound chat back button = %+v, found=%v", button, ok)
 	}
 }
 
@@ -393,9 +422,8 @@ func TestCardProjectAndChatSelectionIsSilentUntilView(t *testing.T) {
 	if err != nil {
 		t.Fatalf("render bound chat card: %v", err)
 	}
-	items := cardListItems(chatCard)
-	if len(items) == 0 || len(items[0].ExtraButtons) != 1 || items[0].ExtraButtons[0].Value != "nav:/chat latest" {
-		t.Fatalf("bound chat does not expose View action: %+v", items)
+	if button, ok := cardButtonByText(chatCard, "查看"); !ok || button.Disabled || button.Value != "nav:/chat latest" {
+		t.Fatalf("bound chat does not expose View action: %+v, found=%v", button, ok)
 	}
 	if card := engine.handleCardNav("nav:/chat latest", sessionKey); card == nil || !strings.Contains(card.RenderText(), "existing reply") {
 		t.Fatalf("View did not render latest chat content: %#v", card)
@@ -574,6 +602,17 @@ func cardActionRows(card *Card) []CardActions {
 		}
 	}
 	return rows
+}
+
+func cardButtonByText(card *Card, text string) (CardButton, bool) {
+	for _, actions := range cardActionRows(card) {
+		for _, button := range actions.Buttons {
+			if button.Text == text {
+				return button, true
+			}
+		}
+	}
+	return CardButton{}, false
 }
 
 func cardButtonValues(card *Card) []string {

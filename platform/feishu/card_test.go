@@ -209,23 +209,19 @@ func TestRenderCardMap_DisabledButtonRendersAsStatus(t *testing.T) {
 }
 
 func TestRenderCardMap_ListItemCarriesRefreshAction(t *testing.T) {
-	card := core.NewCard().ListItemBtnExtraActions(
+	card := core.NewCard().ListItemBtnExtra(
 		"Conversation 11", "#11", "default", "cmd:/chat bind chat-11",
 		map[string]string{"refresh_action": "nav:/chat list 2"},
-		core.DefaultBtn("查看", "nav:/chat latest"),
 	).Build()
 	raw, err := json.Marshal(decodeRenderedCard(t, card))
 	if err != nil {
 		t.Fatalf("marshal rendered card: %v", err)
 	}
 	rendered := string(raw)
-	for _, want := range []string{`"action":"cmd:/chat bind chat-11"`, `"refresh_action":"nav:/chat list 2"`, `"action":"nav:/chat latest"`, `"content":"查看"`} {
+	for _, want := range []string{`"action":"cmd:/chat bind chat-11"`, `"refresh_action":"nav:/chat list 2"`} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("rendered list item missing %q: %s", want, rendered)
 		}
-	}
-	if got := strings.Count(rendered, `"tag":"button"`); got != 2 {
-		t.Fatalf("rendered list item button count = %d, want 2: %s", got, rendered)
 	}
 }
 

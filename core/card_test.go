@@ -31,20 +31,6 @@ func TestCardRenderText_MessageKeepsRoleLabelAndContent(t *testing.T) {
 	}
 }
 
-func TestCardListItemExtraActionsRenderAndCollectOnSameRow(t *testing.T) {
-	card := NewCard().ListItemBtnExtraActions(
-		"Selected chat", "#3", "primary", "cmd:/chat bind chat-3", nil,
-		DefaultBtn("View", "nav:/chat latest"),
-	).Build()
-	if got, want := card.RenderText(), "Selected chat  [#3]  [View]"; got != want {
-		t.Fatalf("RenderText() = %q, want %q", got, want)
-	}
-	rows := card.CollectButtons()
-	if len(rows) != 1 || len(rows[0]) != 2 || rows[0][1].Data != "nav:/chat latest" {
-		t.Fatalf("CollectButtons() = %+v", rows)
-	}
-}
-
 func TestCardHasButtons_DetectsInteractiveElements(t *testing.T) {
 	tests := []struct {
 		name string
