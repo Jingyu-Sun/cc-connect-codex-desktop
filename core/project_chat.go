@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	desktopControlPageSize     = 20
+	desktopControlPageSize     = 10
 	desktopChatHistoryPageSize = 6
 )
 
@@ -479,9 +479,10 @@ func (e *Engine) renderProjectListCard(sessionKey string, page int) (*Card, erro
 		if normalizeWorkspacePath(project.RootPath) == selectedRoot {
 			marker, buttonType = "▶", "primary"
 		}
-		cb.ListItemBtn(
+		cb.ListItemBtnExtra(
 			e.i18n.Tf(MsgProjectCardItem, marker, project.Name, project.ChatCount, formatControlTime(project.ModifiedAt), project.RootPath),
 			fmt.Sprintf("#%d", i+1), buttonType, fmt.Sprintf("cmd:/project select %d", i+1),
+			map[string]string{"refresh_action": fmt.Sprintf("nav:/project list %d", page)},
 		)
 	}
 	cb.ButtonsEqual(controlPaginationButtons(e, "/project list", page, totalPages)...)
@@ -519,9 +520,10 @@ func (e *Engine) renderChatListCard(sessionKey string, page int) (*Card, error) 
 		if chat.ID == activeID {
 			marker, buttonType = "▶", "primary"
 		}
-		cb.ListItemBtn(
+		cb.ListItemBtnExtra(
 			e.i18n.Tf(MsgChatCardItem, marker, truncateControlTitle(chat.Title), shortAgentID(chat.ID), formatControlTime(chat.ModifiedAt)),
 			fmt.Sprintf("#%d", i+1), buttonType, "cmd:/chat bind "+chat.ID,
+			map[string]string{"refresh_action": fmt.Sprintf("nav:/chat list %d", page)},
 		)
 	}
 	cb.ButtonsEqual(controlPaginationButtons(e, "/chat list", page, totalPages)...)

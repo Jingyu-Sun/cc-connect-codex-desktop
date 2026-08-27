@@ -734,14 +734,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 
 	// nav: / act: — synchronous card update
 	if strings.HasPrefix(actionVal, "nav:") || strings.HasPrefix(actionVal, "act:") {
-		if messageID != "" {
-			p.cardActionMsgMu.Lock()
-			if p.cardActionMsgIDs == nil {
-				p.cardActionMsgIDs = make(map[string]string)
-			}
-			p.cardActionMsgIDs[sessionKey] = messageID
-			p.cardActionMsgMu.Unlock()
-		}
+		p.rememberCardActionMessageID(sessionKey, messageID)
 		// Feishu uses native form checker for delete-mode toggle,
 		// so return a toast without calling cardNavHandler to avoid a full card refresh.
 		if strings.HasPrefix(actionVal, "act:/delete-mode toggle ") {
@@ -753,39 +746,10 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 			}, nil
 		}
 		if p.cardNavHandler != nil {
-			done := make(chan *core.Card, 1)
-			go func() {
-				done <- p.cardNavHandler(actionVal, sessionKey)
-			}()
-
-			select {
-			case card := <-done:
-				if card != nil {
-					return &callback.CardActionTriggerResponse{
-						Card: &callback.Card{
-							Type: "raw",
-							Data: renderCardMap(card, sessionKey),
-						},
-					}, nil
-				}
-			case <-time.After(cardNavTimeout):
-				go func() {
-					card := <-done
-					if card == nil {
-						return
-					}
-					if refresher, ok := p.self.(core.CardRefresher); ok {
-						if err := refresher.RefreshCard(context.Background(), sessionKey, card); err != nil {
-							slog.Warn(p.tag()+": async card refresh failed", "action", actionVal, "err", err)
-						}
-					}
-				}()
-				return &callback.CardActionTriggerResponse{
-					Toast: &callback.Toast{
-						Type:    "info",
-						Content: "⏳ Loading... / 加载中...",
-					},
-				}, nil
+			if response := p.runCardActionUpdate(actionVal, sessionKey, func() *core.Card {
+				return p.cardNavHandler(actionVal, sessionKey)
+			}); response != nil {
+				return response, nil
 			}
 		}
 		if strings.HasPrefix(actionVal, "act:") {
@@ -875,10 +839,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	if strings.HasPrefix(actionVal, "cmd:") {
 		cmdText := strings.TrimPrefix(actionVal, "cmd:")
 		rctx := replyContext{messageID: messageID, chatID: chatID, sessionKey: sessionKey}
-
-		slog.Info(p.tag()+": card action dispatched as command", "cmd", cmdText, "user", userID)
-
-		go p.dispatchCoreMessage(&core.Message{
+		msg := &core.Message{
 			SessionKey: sessionKey,
 			Platform:   p.platformName,
 			UserID:     userID,
@@ -886,7 +847,21 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 			ChatName:   p.resolveChatName(chatID),
 			Content:    cmdText,
 			ReplyCtx:   rctx,
-		})
+		}
+
+		slog.Info(p.tag()+": card action dispatched as command", "cmd", cmdText, "user", userID)
+
+		refreshAction, _ := event.Event.Action.Value["refresh_action"].(string)
+		refreshAction = strings.TrimSpace(refreshAction)
+		if refreshAction != "" && p.cardNavHandler != nil {
+			p.rememberCardActionMessageID(sessionKey, messageID)
+			return p.runCardActionUpdate(actionVal, sessionKey, func() *core.Card {
+				p.dispatchCoreMessage(msg)
+				return p.cardNavHandler(refreshAction, sessionKey)
+			}), nil
+		}
+
+		go p.dispatchCoreMessage(msg)
 
 		if ac, ok := event.Event.Action.Value["after_click"].(map[string]any); ok {
 			if title, _ := ac["title"].(string); title != "" {
@@ -914,6 +889,56 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	}
 
 	return nil, nil
+}
+
+func (p *Platform) rememberCardActionMessageID(sessionKey, messageID string) {
+	if sessionKey == "" || messageID == "" {
+		return
+	}
+	p.cardActionMsgMu.Lock()
+	if p.cardActionMsgIDs == nil {
+		p.cardActionMsgIDs = make(map[string]string)
+	}
+	p.cardActionMsgIDs[sessionKey] = messageID
+	p.cardActionMsgMu.Unlock()
+}
+
+func (p *Platform) runCardActionUpdate(actionVal, sessionKey string, render func() *core.Card) *callback.CardActionTriggerResponse {
+	done := make(chan *core.Card, 1)
+	go func() {
+		done <- render()
+	}()
+
+	select {
+	case card := <-done:
+		if card == nil {
+			return nil
+		}
+		return &callback.CardActionTriggerResponse{
+			Card: &callback.Card{
+				Type: "raw",
+				Data: renderCardMap(card, sessionKey),
+			},
+		}
+	case <-time.After(cardNavTimeout):
+		go func() {
+			card := <-done
+			if card == nil {
+				return
+			}
+			if refresher, ok := p.self.(core.CardRefresher); ok {
+				if err := refresher.RefreshCard(context.Background(), sessionKey, card); err != nil {
+					slog.Warn(p.tag()+": async card refresh failed", "action", actionVal, "err", err)
+				}
+			}
+		}()
+		return &callback.CardActionTriggerResponse{
+			Toast: &callback.Toast{
+				Type:    "info",
+				Content: "⏳ Loading... / 加载中...",
+			},
+		}
+	}
 }
 
 func (p *Platform) addReaction(messageID string) string {

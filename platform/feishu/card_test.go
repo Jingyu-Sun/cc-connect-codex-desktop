@@ -208,6 +208,23 @@ func TestRenderCardMap_DisabledButtonRendersAsStatus(t *testing.T) {
 	}
 }
 
+func TestRenderCardMap_ListItemCarriesRefreshAction(t *testing.T) {
+	card := core.NewCard().ListItemBtnExtra(
+		"Conversation 11", "#11", "default", "cmd:/chat bind chat-11",
+		map[string]string{"refresh_action": "nav:/chat list 2"},
+	).Build()
+	raw, err := json.Marshal(decodeRenderedCard(t, card))
+	if err != nil {
+		t.Fatalf("marshal rendered card: %v", err)
+	}
+	rendered := string(raw)
+	for _, want := range []string{`"action":"cmd:/chat bind chat-11"`, `"refresh_action":"nav:/chat list 2"`} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("rendered list item missing %q: %s", want, rendered)
+		}
+	}
+}
+
 func TestRenderCardMap_DeleteModeUsesCheckerForm(t *testing.T) {
 	card := core.NewCard().
 		Title("删除会话", "carmine").

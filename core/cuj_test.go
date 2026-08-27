@@ -1422,12 +1422,16 @@ func TestCUJ_B13_ProjectChatPhoneControl(t *testing.T) {
 	workspace.mu.Unlock()
 
 	firstPage := send("/chat list")
-	if !strings.Contains(firstPage, "Conversation 01") || strings.Contains(firstPage, "Conversation 21") {
-		t.Fatalf("chat page 1 did not show the newest 20 chats: %q", firstPage)
+	if !strings.Contains(firstPage, "Conversation 01") || strings.Contains(firstPage, "Conversation 11") {
+		t.Fatalf("chat page 1 did not show the newest 10 chats: %q", firstPage)
 	}
 	secondPage := send("/chat list 2")
-	if !strings.Contains(secondPage, "Conversation 21") || !strings.Contains(secondPage, "第 2/2 页") {
-		t.Fatalf("chat page 2 did not expose remaining chats: %q", secondPage)
+	if !strings.Contains(secondPage, "Conversation 11") || strings.Contains(secondPage, "Conversation 21") || !strings.Contains(secondPage, "第 2/3 页") {
+		t.Fatalf("chat page 2 did not expose the next 10 chats: %q", secondPage)
+	}
+	thirdPage := send("/chat list 3")
+	if !strings.Contains(thirdPage, "Conversation 21") || !strings.Contains(thirdPage, "第 3/3 页") {
+		t.Fatalf("chat page 3 did not expose remaining chats: %q", thirdPage)
 	}
 
 	if got := send("/chat bind chat-01"); !strings.Contains(got, "已绑定对话") {

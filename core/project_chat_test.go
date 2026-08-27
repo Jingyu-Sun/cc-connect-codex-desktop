@@ -187,11 +187,11 @@ func TestMatchAgentProjectAndChat(t *testing.T) {
 
 func TestPageWindowKeepsNewestFirstPageAccessible(t *testing.T) {
 	page, start, end, totalPages := pageWindow(45, 1)
-	if page != 1 || start != 0 || end != 20 || totalPages != 3 {
+	if page != 1 || start != 0 || end != 10 || totalPages != 5 {
 		t.Fatalf("page 1 window = (%d,%d,%d,%d)", page, start, end, totalPages)
 	}
 	page, start, end, totalPages = pageWindow(45, 99)
-	if page != 3 || start != 40 || end != 45 || totalPages != 3 {
+	if page != 5 || start != 40 || end != 45 || totalPages != 5 {
 		t.Fatalf("last page window = (%d,%d,%d,%d)", page, start, end, totalPages)
 	}
 }
@@ -203,6 +203,14 @@ func TestProjectChatCardsExposeStableFeishuActionsAndPagination(t *testing.T) {
 		t.Fatalf("create project root: %v", err)
 	}
 	agent, _ := newProjectChatTestData(root, 25)
+	for i := 2; i <= 25; i++ {
+		agent.projects = append(agent.projects, AgentProjectInfo{
+			ID:         fmt.Sprintf("project-%02d", i),
+			Name:       fmt.Sprintf("Project %02d", i),
+			RootPath:   filepath.Join(baseDir, fmt.Sprintf("project-%02d", i)),
+			ModifiedAt: time.Unix(int64(10_000-i), 0),
+		})
+	}
 	storeDir := t.TempDir()
 	engine := NewEngine("test", agent, nil, filepath.Join(storeDir, "sessions.json"), LangChinese)
 	engine.SetMultiWorkspace(baseDir, filepath.Join(storeDir, "bindings.json"))
@@ -213,14 +221,17 @@ func TestProjectChatCardsExposeStableFeishuActionsAndPagination(t *testing.T) {
 		t.Fatalf("renderProjectListCard: %v", err)
 	}
 	projectItems := cardListItems(projectCard)
-	if len(projectItems) != 1 || projectItems[0].BtnValue != "cmd:/project select 1" {
+	if len(projectItems) != 10 || projectItems[0].BtnValue != "cmd:/project select 1" {
 		t.Fatalf("project card items = %+v", projectItems)
 	}
+	if projectItems[0].Extra["refresh_action"] != "nav:/project list 1" {
+		t.Fatalf("project selection does not refresh its source card: %+v", projectItems[0].Extra)
+	}
 	projectActions := cardActionRows(projectCard)
-	if len(projectActions) < 2 || len(projectActions[0].Buttons) != 3 || projectActions[0].Buttons[1].Text != "1/1" || !projectActions[0].Buttons[1].Disabled {
+	if len(projectActions) < 2 || len(projectActions[0].Buttons) != 3 || projectActions[0].Buttons[1].Text != "1/3" || !projectActions[0].Buttons[1].Disabled {
 		t.Fatalf("project pagination row = %+v", projectActions)
 	}
-	if projectCard.Header == nil || strings.Contains(projectCard.Header.Title, "1/1") {
+	if projectCard.Header == nil || strings.Contains(projectCard.Header.Title, "1/3") {
 		t.Fatalf("project header should not contain pagination: %+v", projectCard.Header)
 	}
 
@@ -236,22 +247,76 @@ func TestProjectChatCardsExposeStableFeishuActionsAndPagination(t *testing.T) {
 		t.Fatalf("renderChatListCard: %v", err)
 	}
 	chatItems := cardListItems(chatCard)
-	if len(chatItems) != 20 {
-		t.Fatalf("chat card has %d list items, want 20", len(chatItems))
+	if len(chatItems) != 10 {
+		t.Fatalf("chat card has %d list items, want 10", len(chatItems))
 	}
 	if chatItems[0].BtnValue != "cmd:/chat bind chat-01" {
 		t.Fatalf("first chat action = %q", chatItems[0].BtnValue)
 	}
 	chatActions := cardActionRows(chatCard)
-	if len(chatActions) < 2 || len(chatActions[0].Buttons) != 3 || chatActions[0].Buttons[1].Text != "1/2" || !chatActions[0].Buttons[1].Disabled {
+	if len(chatActions) < 2 || len(chatActions[0].Buttons) != 3 || chatActions[0].Buttons[1].Text != "1/3" || !chatActions[0].Buttons[1].Disabled {
 		t.Fatalf("chat pagination row = %+v", chatActions)
 	}
-	if chatCard.Header == nil || strings.Contains(chatCard.Header.Title, "1/2") {
+	if chatCard.Header == nil || strings.Contains(chatCard.Header.Title, "1/3") {
 		t.Fatalf("chat header should not contain pagination: %+v", chatCard.Header)
+	}
+	if chatItems[0].Extra["refresh_action"] != "nav:/chat list 1" {
+		t.Fatalf("chat binding does not refresh its source card: %+v", chatItems[0].Extra)
 	}
 	values := cardButtonValues(chatCard)
 	if !stringSliceContains(values, "cmd:/chat new") || !stringSliceContains(values, "nav:/chat list 2") {
 		t.Fatalf("chat card actions = %v", values)
+	}
+}
+
+func TestProjectChatCardsReflectSelectionAndBindingAfterCommands(t *testing.T) {
+	baseDir := t.TempDir()
+	root := filepath.Join(baseDir, "ai-trader")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatalf("create project root: %v", err)
+	}
+	agent, _ := newProjectChatTestData(root, 12)
+	platform := &stubPlatformEngine{n: "test"}
+	storeDir := t.TempDir()
+	engine := NewEngine("test", agent, []Platform{platform}, filepath.Join(storeDir, "sessions.json"), LangChinese)
+	engine.SetMultiWorkspace(baseDir, filepath.Join(storeDir, "bindings.json"))
+	defer engine.Stop()
+
+	sessionKey := "test:channel:user"
+	send := func(content string) {
+		engine.ReceiveMessage(platform, &Message{
+			SessionKey: sessionKey, ChannelKey: "channel", Platform: "test",
+			UserID: "user", Content: content, ReplyCtx: "reply-context",
+		})
+	}
+	send("/project select 1")
+
+	workspace := engine.workspacePool.GetOrCreate(normalizeWorkspacePath(root))
+	workspace.mu.Lock()
+	workspace.agent = agent
+	workspace.sessions = NewSessionManager(filepath.Join(storeDir, "workspace-sessions.json"))
+	workspace.mu.Unlock()
+	send("/chat bind chat-11")
+
+	projectCard, err := engine.renderProjectListCard(sessionKey, 1)
+	if err != nil {
+		t.Fatalf("render selected project card: %v", err)
+	}
+	projectItems := cardListItems(projectCard)
+	if len(projectItems) == 0 || projectItems[0].BtnType != "primary" || !strings.HasPrefix(projectItems[0].Text, "▶") {
+		t.Fatalf("selected project is not highlighted: %+v", projectItems)
+	}
+
+	chatCard, err := engine.renderChatListCard(sessionKey, 2)
+	if err != nil {
+		t.Fatalf("render bound chat card: %v", err)
+	}
+	chatItems := cardListItems(chatCard)
+	if len(chatItems) == 0 || chatItems[0].BtnValue != "cmd:/chat bind chat-11" || chatItems[0].BtnType != "primary" || !strings.HasPrefix(chatItems[0].Text, "▶") {
+		t.Fatalf("bound chat is not highlighted on refreshed page: %+v", chatItems)
+	}
+	if chatItems[0].Extra["refresh_action"] != "nav:/chat list 2" {
+		t.Fatalf("bound chat refresh action lost its page: %+v", chatItems[0].Extra)
 	}
 }
 

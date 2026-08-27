@@ -314,6 +314,59 @@ func TestInteractivePlatform_CardActionPassesCardSenderToHandler(t *testing.T) {
 	}
 }
 
+func TestInteractivePlatform_CommandActionRefreshesSourceCardAfterDispatch(t *testing.T) {
+	platformAny, err := New(map[string]any{"app_id": "cli_xxx", "app_secret": "secret", "enable_feishu_card": true})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	ip := platformAny.(*interactivePlatform)
+
+	var commandApplied atomic.Bool
+	ip.handler = func(_ core.Platform, msg *core.Message) {
+		if msg.Content == "/chat bind chat-11" {
+			commandApplied.Store(true)
+		}
+	}
+	ip.cardNavHandler = func(action, _ string) *core.Card {
+		if action != "nav:/chat list 2" || !commandApplied.Load() {
+			return nil
+		}
+		return core.NewCard().Title("refreshed chat list", "turquoise").Build()
+	}
+
+	resp, err := ip.onCardAction(&callback.CardActionTriggerEvent{
+		Event: &callback.CardActionTriggerRequest{
+			Operator: &callback.Operator{OpenID: "ou_test_user"},
+			Action: &callback.CallBackAction{Value: map[string]any{
+				"action":         "cmd:/chat bind chat-11",
+				"refresh_action": "nav:/chat list 2",
+			}},
+			Context: &callback.Context{OpenChatID: "oc_test_chat", OpenMessageID: "om_test_message"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("onCardAction() error = %v", err)
+	}
+	if !commandApplied.Load() {
+		t.Fatal("command was not dispatched before card refresh")
+	}
+	if resp == nil || resp.Card == nil {
+		t.Fatalf("expected refreshed source card, got %#v", resp)
+	}
+	data, ok := resp.Card.Data.(map[string]any)
+	if !ok {
+		t.Fatalf("refreshed card data = %T, want map", resp.Card.Data)
+	}
+	header, ok := data["header"].(map[string]any)
+	if !ok {
+		t.Fatalf("refreshed card header = %#v, want map", data["header"])
+	}
+	title, ok := header["title"].(map[string]any)
+	if !ok || title["content"] != "refreshed chat list" {
+		t.Fatalf("refreshed card title = %#v", header["title"])
+	}
+}
+
 func TestInteractivePlatform_CardActionActWithoutCardResponseDoesNotWarn(t *testing.T) {
 	platformAny, err := New(map[string]any{"app_id": "cli_xxx", "app_secret": "secret", "enable_feishu_card": true})
 	if err != nil {
