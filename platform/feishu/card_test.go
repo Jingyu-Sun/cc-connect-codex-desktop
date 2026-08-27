@@ -170,6 +170,44 @@ func TestRenderCardMap_DefaultActionsStayActionRow(t *testing.T) {
 	}
 }
 
+func TestRenderCardMap_ChatMessagesUseRoleLabelsAndNonColorCue(t *testing.T) {
+	card := core.NewCard().
+		Message("user", "你", "08-27 09:31", "第一行\n第二行").
+		Message("assistant", "Codex", "08-27 09:32", "已完成").
+		Build()
+	raw, err := json.Marshal(decodeRenderedCard(t, card))
+	if err != nil {
+		t.Fatalf("marshal rendered card: %v", err)
+	}
+	rendered := string(raw)
+	for _, want := range []string{
+		`\u003ctext_tag color='blue'\u003e你\u003c/text_tag\u003e`,
+		`\u003ctext_tag color='turquoise'\u003eCodex\u003c/text_tag\u003e`,
+		`\u003e 第一行\n\u003e 第二行`,
+		"👤", "🤖",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("rendered message card missing %q: %s", want, rendered)
+		}
+	}
+}
+
+func TestRenderCardMap_DisabledButtonRendersAsStatus(t *testing.T) {
+	card := core.NewCard().ButtonsEqual(
+		core.DefaultBtn("← Prev", "nav:/prev"),
+		core.DisabledBtn("15 / 15"),
+		core.DisabledBtn("Next →"),
+	).Build()
+	raw, err := json.Marshal(decodeRenderedCard(t, card))
+	if err != nil {
+		t.Fatalf("marshal rendered card: %v", err)
+	}
+	rendered := string(raw)
+	if got := strings.Count(rendered, `"disabled":true`); got != 2 {
+		t.Fatalf("disabled button count = %d, want 2: %s", got, rendered)
+	}
+}
+
 func TestRenderCardMap_DeleteModeUsesCheckerForm(t *testing.T) {
 	card := core.NewCard().
 		Title("删除会话", "carmine").

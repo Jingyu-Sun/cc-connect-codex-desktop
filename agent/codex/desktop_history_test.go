@@ -11,8 +11,8 @@ import (
 func TestRefreshDesktopHistoryCacheParsesOnlyCompleteAppendedLines(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")
 	initial := historyResponseLine("2026-08-27T01:00:00Z", "user", "input_text", "hello") +
-		historyEventLine("2026-08-27T01:00:01Z", "task_started") +
-		historyResponseLine("2026-08-27T01:00:02Z", "assistant", "output_text", "working") +
+		historyEventLineWithTurn("2026-08-27T01:00:01Z", "task_started", "turn-1") +
+		historyPhasedResponseLine("2026-08-27T01:00:02Z", "assistant", "output_text", "working", "commentary", "turn-1") +
 		`{"timestamp":"2026-08-27T01:00:03Z","type":"response_item","payload":`
 	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
 		t.Fatalf("write rollout: %v", err)
@@ -21,16 +21,19 @@ func TestRefreshDesktopHistoryCacheParsesOnlyCompleteAppendedLines(t *testing.T)
 	if err := refreshDesktopHistoryCache(context.Background(), cache); err != nil {
 		t.Fatalf("initial refresh: %v", err)
 	}
-	if len(cache.entries) != 2 || cache.entries[0].Content != "hello" || cache.entries[1].Content != "working" {
+	if len(cache.entries) != 2 || cache.entries[0].entry.Content != "hello" || cache.entries[1].entry.Content != "working" {
 		t.Fatalf("initial entries = %+v", cache.entries)
+	}
+	if visible := visibleDesktopHistoryEntries(cache); len(visible) != 2 || visible[1].Content != "working" {
+		t.Fatalf("running commentary should be visible: %+v", visible)
 	}
 	if !cache.running {
 		t.Fatal("task_started did not mark history as running")
 	}
 	partialOffset := cache.offset
 
-	completion := `{"role":"assistant","content":[{"type":"output_text","text":"done"}]}}` + "\n" +
-		historyEventLine("2026-08-27T01:00:04Z", "task_complete")
+	completion := `{"role":"assistant","content":[{"type":"output_text","text":"done"}],"phase":"final_answer","internal_chat_message_metadata_passthrough":{"turn_id":"turn-1"}}}` + "\n" +
+		historyEventLineWithTurn("2026-08-27T01:00:04Z", "task_complete", "turn-1")
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatalf("open rollout for append: %v", err)
@@ -48,8 +51,11 @@ func TestRefreshDesktopHistoryCacheParsesOnlyCompleteAppendedLines(t *testing.T)
 	if cache.offset <= partialOffset {
 		t.Fatalf("cache offset did not advance: before=%d after=%d", partialOffset, cache.offset)
 	}
-	if len(cache.entries) != 3 || cache.entries[2].Content != "done" {
+	if len(cache.entries) != 3 || cache.entries[2].entry.Content != "done" {
 		t.Fatalf("incremental entries = %+v", cache.entries)
+	}
+	if visible := visibleDesktopHistoryEntries(cache); len(visible) != 2 || visible[1].Content != "done" {
+		t.Fatalf("completed turn should hide commentary and keep final answer: %+v", visible)
 	}
 	if cache.running {
 		t.Fatal("task_complete did not mark history idle")
@@ -66,8 +72,26 @@ func TestParseDesktopHistoryLineSkipsSystemAndReasoningRecords(t *testing.T) {
 	for _, line := range lines {
 		parseDesktopHistoryLine([]byte(line), cache)
 	}
-	if len(cache.entries) != 1 || cache.entries[0].Content != "visible" {
+	if len(cache.entries) != 1 || cache.entries[0].entry.Content != "visible" {
 		t.Fatalf("visible entries = %+v", cache.entries)
+	}
+}
+
+func TestParseDesktopHistoryLineKeepsCommentaryForAbortedTurn(t *testing.T) {
+	cache := &desktopHistoryCache{}
+	for _, line := range []string{
+		historyEventLineWithTurn("2026-08-27T01:00:00Z", "task_started", "turn-aborted"),
+		historyPhasedResponseLine("2026-08-27T01:00:01Z", "assistant", "output_text", "last visible progress", "commentary", "turn-aborted"),
+		historyEventLineWithTurn("2026-08-27T01:00:02Z", "turn_aborted", "turn-aborted"),
+	} {
+		parseDesktopHistoryLine([]byte(line), cache)
+	}
+	visible := visibleDesktopHistoryEntries(cache)
+	if len(visible) != 1 || visible[0].Content != "last visible progress" {
+		t.Fatalf("aborted turn should retain its last visible progress: %+v", visible)
+	}
+	if cache.running {
+		t.Fatal("turn_aborted did not mark history idle")
 	}
 }
 
@@ -140,6 +164,14 @@ func historyResponseLine(timestamp, role, contentType, text string) string {
 	return fmt.Sprintf("{\"timestamp\":%q,\"type\":\"response_item\",\"payload\":{\"role\":%q,\"content\":[{\"type\":%q,\"text\":%q}]}}\n", timestamp, role, contentType, text)
 }
 
+func historyPhasedResponseLine(timestamp, role, contentType, text, phase, turnID string) string {
+	return fmt.Sprintf("{\"timestamp\":%q,\"type\":\"response_item\",\"payload\":{\"role\":%q,\"content\":[{\"type\":%q,\"text\":%q}],\"phase\":%q,\"internal_chat_message_metadata_passthrough\":{\"turn_id\":%q}}}\n", timestamp, role, contentType, text, phase, turnID)
+}
+
 func historyEventLine(timestamp, eventType string) string {
 	return fmt.Sprintf("{\"timestamp\":%q,\"type\":\"event_msg\",\"payload\":{\"type\":%q}}\n", timestamp, eventType)
+}
+
+func historyEventLineWithTurn(timestamp, eventType, turnID string) string {
+	return fmt.Sprintf("{\"timestamp\":%q,\"type\":\"event_msg\",\"payload\":{\"type\":%q,\"turn_id\":%q}}\n", timestamp, eventType, turnID)
 }

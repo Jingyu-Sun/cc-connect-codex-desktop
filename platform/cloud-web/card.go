@@ -15,13 +15,15 @@ func serializeCard(c *core.Card) map[string]any {
 		switch e := elem.(type) {
 		case core.CardMarkdown:
 			elements = append(elements, map[string]any{"type": "markdown", "content": e.Content})
+		case core.CardMessage:
+			elements = append(elements, map[string]any{"type": "markdown", "content": core.CardMessageMarkdown(e)})
 		case core.CardDivider:
 			elements = append(elements, map[string]any{"type": "divider"})
 		case core.CardActions:
 			var btns []map[string]any
 			for _, b := range e.Buttons {
 				btns = append(btns, map[string]any{
-					"text": b.Text, "btn_type": b.Type, "value": b.Value,
+					"text": b.Text, "btn_type": b.Type, "value": b.Value, "disabled": b.Disabled,
 				})
 			}
 			elements = append(elements, map[string]any{

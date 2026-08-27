@@ -120,6 +120,23 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 				"tag":     "markdown",
 				"content": e.Content,
 			})
+		case core.CardMessage:
+			color := "turquoise"
+			icon := "🤖"
+			content := e.Content
+			if e.Role == "user" {
+				color = "blue"
+				icon = "👤"
+				content = quoteCardMessage(content)
+			}
+			heading := fmt.Sprintf("%s <text_tag color='%s'>%s</text_tag>", icon, color, e.Label)
+			if e.Timestamp != "" {
+				heading += " · " + e.Timestamp
+			}
+			elements = append(elements, map[string]any{
+				"tag":     "markdown",
+				"content": heading + "\n" + content,
+			})
 		case core.CardDivider:
 			elements = append(elements, map[string]any{
 				"tag": "hr",
@@ -143,6 +160,9 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 					"text":  plainText(btn.Text),
 					"type":  btnType,
 					"value": valMap,
+				}
+				if btn.Disabled {
+					action["disabled"] = true
 				}
 				if e.Layout == core.CardActionLayoutEqualColumns {
 					action["width"] = "fill"
@@ -322,7 +342,7 @@ func renderDeleteModeCheckerCard(card *core.Card, base map[string]any) (map[stri
 			if len(remaining) > 0 {
 				navRows = append(navRows, core.CardActions{Buttons: remaining, Layout: e.Layout})
 			}
-		case core.CardMarkdown, core.CardDivider, core.CardSelect:
+		case core.CardMarkdown, core.CardMessage, core.CardDivider, core.CardSelect:
 			return nil, false
 		}
 	}
@@ -423,6 +443,14 @@ func renderDeleteModeCheckerCard(card *core.Card, base map[string]any) (map[stri
 
 	base["elements"] = elements
 	return base, true
+}
+
+func quoteCardMessage(content string) string {
+	lines := strings.Split(content, "\n")
+	for i, line := range lines {
+		lines[i] = "> " + line
+	}
+	return strings.Join(lines, "\n")
 }
 
 func normalizeDeleteModeCheckerText(text string) string {

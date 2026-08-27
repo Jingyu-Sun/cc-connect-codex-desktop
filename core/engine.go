@@ -11773,6 +11773,14 @@ func (e *Engine) renderCardForPlatformWorkspace(p Platform, card *Card, workspac
 				content = e.renderOutgoingContentForWorkspace(p, v.Content, workspaceDir)
 			}
 			out.Elements = append(out.Elements, CardMarkdown{Content: content})
+		case CardMessage:
+			content := v.Content
+			if workspaceDir != "" {
+				content = e.renderOutgoingContentForWorkspace(p, v.Content, workspaceDir)
+			}
+			out.Elements = append(out.Elements, CardMessage{
+				Role: v.Role, Label: v.Label, Timestamp: v.Timestamp, Content: content,
+			})
 		case CardNote:
 			text := v.Text
 			if workspaceDir != "" {

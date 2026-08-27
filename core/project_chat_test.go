@@ -272,6 +272,17 @@ func TestChatHistoryCardRefreshKeepsPageAndLatestJumpsForward(t *testing.T) {
 	if !strings.Contains(latestText, "3/3") || !strings.Contains(latestText, "history-14") || strings.Contains(latestText, "history-06") {
 		t.Fatalf("latest history page = %q", latestText)
 	}
+	if latest.Header == nil || strings.Contains(latest.Header.Title, "3/3") {
+		t.Fatalf("history header should not contain pagination: %+v", latest.Header)
+	}
+	messages := cardMessages(latest)
+	if len(messages) != 2 || messages[0].Role != "user" || messages[1].Role != "assistant" {
+		t.Fatalf("history message roles = %+v", messages)
+	}
+	actions := cardActionRows(latest)
+	if len(actions) < 2 || len(actions[0].Buttons) != 3 || actions[0].Buttons[1].Text != "3/3" || !actions[0].Buttons[1].Disabled {
+		t.Fatalf("history pagination row = %+v", actions)
+	}
 	values := cardButtonValues(latest)
 	if !stringSliceContains(values, "nav:/chat history 2") ||
 		!stringSliceContains(values, "nav:/chat refresh 3") ||
@@ -363,6 +374,26 @@ func cardListItems(card *Card) []CardListItem {
 		}
 	}
 	return items
+}
+
+func cardMessages(card *Card) []CardMessage {
+	var messages []CardMessage
+	for _, element := range card.Elements {
+		if message, ok := element.(CardMessage); ok {
+			messages = append(messages, message)
+		}
+	}
+	return messages
+}
+
+func cardActionRows(card *Card) []CardActions {
+	var rows []CardActions
+	for _, element := range card.Elements {
+		if actions, ok := element.(CardActions); ok {
+			rows = append(rows, actions)
+		}
+	}
+	return rows
 }
 
 func cardButtonValues(card *Card) []string {

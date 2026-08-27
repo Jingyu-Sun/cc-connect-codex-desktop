@@ -20,6 +20,17 @@ func TestCardRenderText_IncludesAllElementTypes(t *testing.T) {
 	}
 }
 
+func TestCardRenderText_MessageKeepsRoleLabelAndContent(t *testing.T) {
+	card := NewCard().
+		Message("user", "You", "08-27 09:31", "Update the list").
+		Message("assistant", "Codex", "08-27 09:32", "Done").
+		Build()
+	want := "**You** · 08-27 09:31\nUpdate the list\n\n**Codex** · 08-27 09:32\nDone"
+	if got := card.RenderText(); got != want {
+		t.Fatalf("RenderText() = %q, want %q", got, want)
+	}
+}
+
 func TestCardHasButtons_DetectsInteractiveElements(t *testing.T) {
 	tests := []struct {
 		name string

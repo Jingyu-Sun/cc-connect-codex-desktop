@@ -19,8 +19,16 @@ type desktopHistoryCache struct {
 	offset       int64
 	observedSize int64
 	modifiedAt   time.Time
-	entries      []core.HistoryEntry
+	entries      []desktopHistoryEntry
+	settledTurns map[string]bool
+	currentTurn  string
 	running      bool
+}
+
+type desktopHistoryEntry struct {
+	entry  core.HistoryEntry
+	phase  string
+	turnID string
 }
 
 // GetProjectChatHistoryPage returns a pull-based view of a Codex Desktop
@@ -64,7 +72,8 @@ func (a *Agent) GetProjectChatHistoryPage(ctx context.Context, chatID string, pa
 		}
 	}
 
-	totalEntries := len(cache.entries)
+	visibleEntries := visibleDesktopHistoryEntries(cache)
+	totalEntries := len(visibleEntries)
 	totalPages := 0
 	if totalEntries > 0 {
 		totalPages = (totalEntries + pageSize - 1) / pageSize
@@ -79,7 +88,7 @@ func (a *Agent) GetProjectChatHistoryPage(ctx context.Context, chatID string, pa
 		if end > totalEntries {
 			end = totalEntries
 		}
-		entries = append(entries, cache.entries[start:end]...)
+		entries = append(entries, visibleEntries[start:end]...)
 	}
 	return core.AgentChatHistoryPage{
 		Entries:      entries,
@@ -103,6 +112,8 @@ func refreshDesktopHistoryCache(ctx context.Context, cache *desktopHistoryCache)
 		cache.offset = 0
 		cache.observedSize = 0
 		cache.entries = nil
+		cache.settledTurns = nil
+		cache.currentTurn = ""
 		cache.running = false
 	}
 	if info.Size() == cache.observedSize {
@@ -159,14 +170,20 @@ func parseDesktopHistoryLine(line []byte, cache *desktopHistoryCache) {
 	}
 	if raw.Type == "event_msg" {
 		var event struct {
-			Type string `json:"type"`
+			Type   string `json:"type"`
+			TurnID string `json:"turn_id"`
 		}
 		if json.Unmarshal(raw.Payload, &event) == nil {
 			switch event.Type {
 			case "task_started":
 				cache.running = true
-			case "task_complete", "turn_aborted":
+				cache.currentTurn = strings.TrimSpace(event.TurnID)
+			case "task_complete":
 				cache.running = false
+				settleDesktopHistoryTurn(cache, event.TurnID)
+			case "turn_aborted":
+				cache.running = false
+				cache.currentTurn = ""
 			}
 		}
 		return
@@ -177,15 +194,24 @@ func parseDesktopHistoryLine(line []byte, cache *desktopHistoryCache) {
 
 	var item struct {
 		Role    string `json:"role"`
+		Phase   string `json:"phase"`
 		Content []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
+		Metadata struct {
+			TurnID string `json:"turn_id"`
+		} `json:"internal_chat_message_metadata_passthrough"`
 	}
 	if json.Unmarshal(raw.Payload, &item) != nil {
 		return
 	}
 	timestamp, _ := time.Parse(time.RFC3339Nano, raw.Timestamp)
+	turnID := strings.TrimSpace(item.Metadata.TurnID)
+	if turnID == "" {
+		turnID = cache.currentTurn
+	}
+	phase := strings.TrimSpace(item.Phase)
 	for _, content := range item.Content {
 		var role string
 		switch {
@@ -197,8 +223,39 @@ func parseDesktopHistoryLine(line []byte, cache *desktopHistoryCache) {
 		default:
 			continue
 		}
-		cache.entries = append(cache.entries, core.HistoryEntry{
-			Role: role, Content: content.Text, Timestamp: timestamp,
+		cache.entries = append(cache.entries, desktopHistoryEntry{
+			entry: core.HistoryEntry{Role: role, Content: content.Text, Timestamp: timestamp},
+			phase: phase, turnID: turnID,
 		})
 	}
+	if item.Role == "assistant" && phase == "final_answer" {
+		settleDesktopHistoryTurn(cache, turnID)
+	}
+}
+
+func settleDesktopHistoryTurn(cache *desktopHistoryCache, turnID string) {
+	turnID = strings.TrimSpace(turnID)
+	if turnID == "" {
+		turnID = cache.currentTurn
+	}
+	if turnID != "" {
+		if cache.settledTurns == nil {
+			cache.settledTurns = make(map[string]bool)
+		}
+		cache.settledTurns[turnID] = true
+	}
+	if cache.currentTurn == turnID {
+		cache.currentTurn = ""
+	}
+}
+
+func visibleDesktopHistoryEntries(cache *desktopHistoryCache) []core.HistoryEntry {
+	entries := make([]core.HistoryEntry, 0, len(cache.entries))
+	for _, candidate := range cache.entries {
+		if candidate.phase == "commentary" && candidate.turnID != "" && cache.settledTurns[candidate.turnID] {
+			continue
+		}
+		entries = append(entries, candidate.entry)
+	}
+	return entries
 }

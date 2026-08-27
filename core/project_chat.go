@@ -545,7 +545,7 @@ func (e *Engine) renderChatHistoryCard(sessionKey string, requestedPage int, ref
 	if page.TotalPages == 0 {
 		pageLabel = "0/0"
 	}
-	cb := NewCard().Title(e.i18n.Tf(MsgChatHistoryTitle, truncateControlTitle(title), pageLabel), "turquoise")
+	cb := NewCard().Title(e.i18n.Tf(MsgChatHistoryTitle, truncateControlTitle(title)), "turquoise")
 	if notice != "" {
 		cb.Markdown(notice).Divider()
 	}
@@ -558,16 +558,14 @@ func (e *Engine) renderChatHistoryCard(sessionKey string, requestedPage int, ref
 				cb.Divider()
 			}
 			role := e.i18n.T(MsgChatHistoryUser)
-			icon := "👤"
 			if entry.Role == "assistant" {
 				role = e.i18n.T(MsgChatHistoryAssistant)
-				icon = "🤖"
 			}
 			timestamp := "--:--"
 			if !entry.Timestamp.IsZero() {
 				timestamp = entry.Timestamp.Local().Format("01-02 15:04")
 			}
-			cb.Markdown(fmt.Sprintf("%s **%s** · %s\n%s", icon, role, timestamp, truncateHistoryEntry(entry.Content, maxLen)))
+			cb.Message(entry.Role, role, timestamp, truncateHistoryEntry(entry.Content, maxLen))
 		}
 	}
 	status := e.i18n.T(MsgChatHistoryIdle)
@@ -580,16 +578,17 @@ func (e *Engine) renderChatHistoryCard(sessionKey string, requestedPage int, ref
 	}
 	cb.Note(e.i18n.Tf(MsgChatHistoryMeta, page.TotalEntries, status, refreshedAt))
 
-	var nav []CardButton
+	prev := DisabledBtn(e.i18n.T(MsgCardPrev))
 	if page.Page > 1 {
-		nav = append(nav, e.cardPrevButton(fmt.Sprintf("nav:/chat history %d", page.Page-1)))
+		prev = e.cardPrevButton(fmt.Sprintf("nav:/chat history %d", page.Page-1))
 	}
-	nav = append(nav, DefaultBtn(e.i18n.T(MsgChatHistoryRefreshButton), fmt.Sprintf("nav:/chat refresh %d", page.Page)))
+	next := DisabledBtn(e.i18n.T(MsgCardNext))
 	if page.Page > 0 && page.Page < page.TotalPages {
-		nav = append(nav, e.cardNextButton(fmt.Sprintf("nav:/chat history %d", page.Page+1)))
+		next = e.cardNextButton(fmt.Sprintf("nav:/chat history %d", page.Page+1))
 	}
-	cb.Buttons(nav...)
-	cb.Buttons(
+	cb.ButtonsEqual(prev, DisabledBtn(pageLabel), next)
+	cb.ButtonsEqual(
+		DefaultBtn(e.i18n.T(MsgChatHistoryRefreshButton), fmt.Sprintf("nav:/chat refresh %d", page.Page)),
 		PrimaryBtn(e.i18n.T(MsgChatHistoryLatestButton), "nav:/chat history latest"),
 		DefaultBtn(e.i18n.T(MsgChatHistoryChatsButton), "nav:/chat list 1"),
 	)

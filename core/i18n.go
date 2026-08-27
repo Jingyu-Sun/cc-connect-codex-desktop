@@ -910,11 +910,11 @@ var codexDesktopMessages = map[MsgKey]map[Language]string{
 		LangSpanish:            "Este chat aún no tiene mensajes visibles del usuario o de Codex.",
 	},
 	MsgChatHistoryTitle: {
-		LangEnglish:            "%s · history · %s",
-		LangChinese:            "%s · 对话记录 · %s",
-		LangTraditionalChinese: "%s · 對話記錄 · %s",
-		LangJapanese:           "%s · 履歴 · %s",
-		LangSpanish:            "%s · historial · %s",
+		LangEnglish:            "%s · history",
+		LangChinese:            "%s · 对话记录",
+		LangTraditionalChinese: "%s · 對話記錄",
+		LangJapanese:           "%s · 履歴",
+		LangSpanish:            "%s · historial",
 	},
 	MsgChatHistoryCardTitle: {
 		LangEnglish:            "Codex chat history",
@@ -933,7 +933,7 @@ var codexDesktopMessages = map[MsgKey]map[Language]string{
 		LangEnglish: "processing", LangChinese: "处理中", LangTraditionalChinese: "處理中", LangJapanese: "処理中", LangSpanish: "procesando",
 	},
 	MsgChatHistoryIdle: {
-		LangEnglish: "idle", LangChinese: "空闲", LangTraditionalChinese: "閒置", LangJapanese: "待機中", LangSpanish: "inactivo",
+		LangEnglish: "complete", LangChinese: "已完成", LangTraditionalChinese: "已完成", LangJapanese: "完了", LangSpanish: "completado",
 	},
 	MsgChatHistoryMeta: {
 		LangEnglish:            "%d visible messages · %s · refreshed %s",

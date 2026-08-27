@@ -27,6 +27,16 @@ type CardElement interface {
 // CardMarkdown renders markdown-formatted text.
 type CardMarkdown struct{ Content string }
 
+// CardMessage renders one chat message with a semantic role. Platforms may
+// use Role to provide stronger visual separation while Label remains a
+// non-color cue for accessibility and plain-text fallbacks.
+type CardMessage struct {
+	Role      string // "user" or "assistant"
+	Label     string
+	Timestamp string
+	Content   string
+}
+
 // CardDivider renders a horizontal rule.
 type CardDivider struct{}
 
@@ -69,6 +79,7 @@ type CardSelectOption struct {
 }
 
 func (CardMarkdown) cardElement() {}
+func (CardMessage) cardElement()  {}
 func (CardDivider) cardElement()  {}
 func (CardActions) cardElement()  {}
 func (CardNote) cardElement()     {}
@@ -77,10 +88,11 @@ func (CardSelect) cardElement()   {}
 
 // CardButton represents a clickable button inside a CardActions element.
 type CardButton struct {
-	Text  string            // display label
-	Type  string            // "primary", "default", "danger"
-	Value string            // callback data, e.g. "cmd:/new", "cmd:/switch 3"
-	Extra map[string]string // additional key-value pairs carried in the callback (platform-specific)
+	Text     string            // display label
+	Type     string            // "primary", "default", "danger"
+	Value    string            // callback data, e.g. "cmd:/new", "cmd:/switch 3"
+	Extra    map[string]string // additional key-value pairs carried in the callback (platform-specific)
+	Disabled bool              // render as a non-interactive status label
 }
 
 // CardActionLayout controls how a CardActions row should be rendered by
@@ -112,6 +124,33 @@ func DangerBtn(text, value string) CardButton {
 	return CardButton{Text: text, Type: "danger", Value: value}
 }
 
+// DisabledBtn creates a non-interactive button-shaped status label.
+func DisabledBtn(text string) CardButton {
+	return CardButton{Text: text, Type: "default", Disabled: true}
+}
+
+// CardMessageMarkdown provides a compatible fallback for card transports that
+// only understand markdown elements.
+func CardMessageMarkdown(message CardMessage) string {
+	icon := "🤖"
+	if message.Role == "user" {
+		icon = "👤"
+	}
+	heading := icon + " **" + message.Label + "**"
+	if message.Timestamp != "" {
+		heading += " · " + message.Timestamp
+	}
+	content := message.Content
+	if message.Role == "user" {
+		lines := strings.Split(content, "\n")
+		for i, line := range lines {
+			lines[i] = "> " + line
+		}
+		content = strings.Join(lines, "\n")
+	}
+	return heading + "\n" + content
+}
+
 // --- Builder API ---
 
 // CardBuilder provides a fluent API for constructing Card instances.
@@ -141,6 +180,16 @@ func (b *CardBuilder) Markdown(content string) *CardBuilder {
 // Markdownf appends a formatted markdown text element.
 func (b *CardBuilder) Markdownf(format string, args ...any) *CardBuilder {
 	return b.Markdown(fmt.Sprintf(format, args...))
+}
+
+// Message appends a semantically styled chat message.
+func (b *CardBuilder) Message(role, label, timestamp, content string) *CardBuilder {
+	if content != "" {
+		b.card.Elements = append(b.card.Elements, CardMessage{
+			Role: role, Label: label, Timestamp: timestamp, Content: content,
+		})
+	}
+	return b
 }
 
 // Divider appends a horizontal divider.
@@ -237,6 +286,17 @@ func (c *Card) RenderText() string {
 	for _, elem := range c.Elements {
 		switch e := elem.(type) {
 		case CardMarkdown:
+			sb.WriteString(e.Content)
+			sb.WriteString("\n\n")
+		case CardMessage:
+			sb.WriteString("**")
+			sb.WriteString(e.Label)
+			sb.WriteString("**")
+			if e.Timestamp != "" {
+				sb.WriteString(" · ")
+				sb.WriteString(e.Timestamp)
+			}
+			sb.WriteString("\n")
 			sb.WriteString(e.Content)
 			sb.WriteString("\n\n")
 		case CardDivider:
