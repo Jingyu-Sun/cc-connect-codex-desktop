@@ -39,7 +39,7 @@ type codexDesktopTurnRequest struct {
 }
 
 type codexDesktopTurnSender interface {
-	StartTurn(ctx context.Context, request codexDesktopTurnRequest) error
+	StartTurn(ctx context.Context, request codexDesktopTurnRequest) (string, error)
 }
 
 type desktopIPCDialContext func(ctx context.Context, network, address string) (net.Conn, error)
@@ -64,14 +64,14 @@ func newCodexDesktopIPCTurnSender(codexHome string) codexDesktopTurnSender {
 	}
 }
 
-func (s *desktopIPCTurnSender) StartTurn(ctx context.Context, request codexDesktopTurnRequest) error {
+func (s *desktopIPCTurnSender) StartTurn(ctx context.Context, request codexDesktopTurnRequest) (string, error) {
 	threadID := strings.TrimSpace(request.ThreadID)
 	if threadID == "" {
-		return errors.New("Codex Desktop IPC chat id is empty")
+		return "", errors.New("Codex Desktop IPC chat id is empty")
 	}
 	prompt := request.Prompt
 	if strings.TrimSpace(prompt) == "" {
-		return errors.New("Codex Desktop IPC message is empty")
+		return "", errors.New("Codex Desktop IPC message is empty")
 	}
 	senderRequestID := strings.TrimSpace(request.SenderRequestID)
 	if senderRequestID == "" {
@@ -85,13 +85,13 @@ func (s *desktopIPCTurnSender) StartTurn(ctx context.Context, request codexDeskt
 
 	conn, socketPath, err := s.connect(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer conn.Close()
 
 	clientID, err := s.initialize(ctx, conn)
 	if err != nil {
-		return fmt.Errorf("initialize Codex Desktop IPC at %s: %w", socketPath, err)
+		return "", fmt.Errorf("initialize Codex Desktop IPC at %s: %w", socketPath, err)
 	}
 
 	turnStartParams := map[string]any{
@@ -107,10 +107,35 @@ func (s *desktopIPCTurnSender) StartTurn(ctx context.Context, request codexDeskt
 		"senderRequestId": senderRequestID,
 		"turnStartParams": turnStartParams,
 	}
-	if _, err := s.request(ctx, conn, clientID, desktopIPCStartTurnMethod, params); err != nil {
-		return fmt.Errorf("continue Codex Desktop chat %s through IPC: %w", threadID, err)
+	result, err := s.request(ctx, conn, clientID, desktopIPCStartTurnMethod, params)
+	if err != nil {
+		return "", fmt.Errorf("continue Codex Desktop chat %s through IPC: %w", threadID, err)
 	}
-	return nil
+	var started struct {
+		TurnID string `json:"turnId"`
+		Turn   struct {
+			ID string `json:"id"`
+		} `json:"turn"`
+		Result struct {
+			Turn struct {
+				ID string `json:"id"`
+			} `json:"turn"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(result, &started); err != nil {
+		return "", fmt.Errorf("decode Codex Desktop start-turn response after delivery: %w", err)
+	}
+	turnID := strings.TrimSpace(started.TurnID)
+	if turnID == "" {
+		turnID = strings.TrimSpace(started.Turn.ID)
+	}
+	if turnID == "" {
+		turnID = strings.TrimSpace(started.Result.Turn.ID)
+	}
+	if turnID == "" {
+		return "", errors.New("Codex Desktop accepted the turn but returned no turn ID")
+	}
+	return turnID, nil
 }
 
 func (s *desktopIPCTurnSender) connect(ctx context.Context) (net.Conn, string, error) {

@@ -518,6 +518,9 @@ type HistoryEntry struct {
 	Role      string    `json:"role"` // "user" or "assistant"
 	Content   string    `json:"content"`
 	Timestamp time.Time `json:"timestamp"`
+	ID        string    `json:"id,omitempty"`
+	TurnID    string    `json:"turn_id,omitempty"`
+	SourceID  string    `json:"source_id,omitempty"`
 }
 
 // AgentChatHistoryPage is one page of a first-party project chat transcript.
@@ -548,6 +551,7 @@ type AgentProjectInfo struct {
 	ID         string
 	Name       string
 	RootPath   string
+	RootPaths  []string
 	ChatCount  int
 	ModifiedAt time.Time
 }

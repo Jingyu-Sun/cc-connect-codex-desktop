@@ -448,7 +448,7 @@ type Engine struct {
 	workspacePool                *workspacePool
 	initFlows                    map[string]*workspaceInitFlow // workspace channel key → init state
 	initFlowsMu                  sync.Mutex
-	chatHistoryPages             map[string]int // session key → last viewed first-party chat history page
+	chatHistoryPages             map[string]chatHistoryPageState // session key → last viewed first-party chat history page
 	chatHistoryPagesMu           sync.Mutex
 	chatCardTurns                map[string]chatCardTurnState // session key → transient in-place card turn
 	chatCardTurnsMu              sync.Mutex
@@ -761,7 +761,7 @@ func NewEngine(name string, ag Agent, platforms []Platform, sessionStorePath str
 		shell:                 defaultShell(),
 		shellFlag:             defaultShellFlag(),
 		pendingRestartTimeout: defaultPendingRestartTimeout,
-		chatHistoryPages:      make(map[string]int),
+		chatHistoryPages:      make(map[string]chatHistoryPageState),
 		chatCardTurns:         make(map[string]chatCardTurnState),
 	}
 
@@ -775,8 +775,17 @@ func NewEngine(name string, ag Agent, platforms []Platform, sessionStorePath str
 	if sp, ok := ag.(SkillProvider); ok {
 		e.skills.SetDirs(sp.SkillDirs())
 	}
+	for _, platform := range platforms {
+		e.syncPlatformLanguage(platform)
+	}
 
 	return e
+}
+
+func (e *Engine) syncPlatformLanguage(p Platform) {
+	if setter, ok := p.(PlatformLanguageSetter); ok {
+		setter.SetLanguage(e.i18n.CurrentLang())
+	}
 }
 
 // DefaultWorkspaceIdleTimeout is the default time a workspace can be idle
@@ -2418,7 +2427,6 @@ func (e *Engine) onPlatformReady(p Platform) {
 	}
 	slog.Info("platform ready", "project", e.name, "platform", p.Name())
 	e.initPlatformCapabilities(p)
-	go e.restoreBoundChatObservers(p)
 }
 
 func (e *Engine) markPlatformReady(p Platform) bool {
@@ -3736,6 +3744,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	turnStart := time.Now()
 
 	e.i18n.DetectAndSet(msg.Content)
+	e.syncPlatformLanguage(p)
 	session.AddHistory("user", msg.Content)
 	// Persist user message immediately so crashes between user input and
 	// assistant reply don't lose it (the assistant-side Save below depends
@@ -4565,30 +4574,9 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 
 	events := agentSession.Events()
 
-	// Desktop-style observers are expected to keep forwarding first-party UI
-	// activity even when the messaging user has been idle for longer than the
-	// normal workspace reaper timeout. Pin only agents that explicitly opt in;
-	// other adapters retain the existing idle-reaping behaviour.
-	workspacePinned := false
-	if workspaceDir != "" && e.workspacePool != nil {
-		state.mu.Lock()
-		observer, observesBoundChat := state.agent.(BoundChatObserver)
-		state.mu.Unlock()
-		if observesBoundChat && observer.ShouldObserveBoundChat() {
-			if ws := e.workspacePool.Get(workspaceDir); ws != nil {
-				ws.BeginTurn()
-				workspacePinned = true
-			}
-		}
-	}
-
 	var turnActive bool // true after first event, cleared on EventResult
 	defer func() {
-		if workspacePinned {
-			if ws := e.workspacePool.Get(workspaceDir); ws != nil {
-				ws.EndTurn()
-			}
-		} else if turnActive {
+		if turnActive {
 			if workspaceDir != "" && e.workspacePool != nil {
 				if ws := e.workspacePool.Get(workspaceDir); ws != nil {
 					ws.EndTurn()
@@ -4646,7 +4634,7 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 			// Mark workspace active on first event.
 			if !turnActive {
 				turnActive = true
-				if !workspacePinned && workspaceDir != "" && e.workspacePool != nil {
+				if workspaceDir != "" && e.workspacePool != nil {
 					if ws := e.workspacePool.Get(workspaceDir); ws != nil {
 						ws.BeginTurn()
 					}
@@ -4709,7 +4697,7 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				textParts = nil
 				toolsUsed = nil
 				turnActive = false
-				if !workspacePinned && workspaceDir != "" && e.workspacePool != nil {
+				if workspaceDir != "" && e.workspacePool != nil {
 					if ws := e.workspacePool.Get(workspaceDir); ws != nil {
 						ws.EndTurn()
 					}
@@ -9279,6 +9267,9 @@ func (e *Engine) cmdLang(p Platform, msg *Message, args []string) {
 	}
 
 	e.i18n.SetLang(lang)
+	for _, platform := range e.platforms {
+		e.syncPlatformLanguage(platform)
+	}
 	name := langDisplayName(lang)
 	e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgLangChanged, name))
 }

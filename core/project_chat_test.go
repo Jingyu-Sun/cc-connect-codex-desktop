@@ -24,35 +24,6 @@ type projectChatTestAgent struct {
 	generatedID int
 }
 
-type restoringProjectChatAgent struct {
-	*projectChatTestAgent
-	live *projectChatTestSession
-}
-
-func (a *restoringProjectChatAgent) StartSession(_ context.Context, sessionID string) (AgentSession, error) {
-	a.mu.Lock()
-	a.lastResume = sessionID
-	a.mu.Unlock()
-	if a.live == nil {
-		a.live = &projectChatTestSession{id: sessionID, events: make(chan Event, 8), alive: true}
-	}
-	return a.live, nil
-}
-
-func (a *restoringProjectChatAgent) ShouldObserveBoundChat() bool { return true }
-func (a *restoringProjectChatAgent) ValidateSessionID(_ context.Context, sessionID string) bool {
-	return sessionID == "chat-01"
-}
-
-type restoringProjectChatPlatform struct{ *stubPlatformEngine }
-
-func (p *restoringProjectChatPlatform) ReconstructReplyCtx(sessionKey string) (any, error) {
-	if sessionKey == "" {
-		return nil, fmt.Errorf("empty session key")
-	}
-	return "restored:" + sessionKey, nil
-}
-
 type chatCardRefreshPlatform struct {
 	*stubPlatformEngine
 	cards chan *Card
@@ -205,6 +176,31 @@ func TestPageWindowKeepsNewestFirstPageAccessible(t *testing.T) {
 	page, start, end, totalPages = pageWindow(45, 99)
 	if page != 5 || start != 40 || end != 45 || totalPages != 5 {
 		t.Fatalf("last page window = (%d,%d,%d,%d)", page, start, end, totalPages)
+	}
+}
+
+func TestCurrentAgentProjectUsesPersistedProjectIDWhenCWDIsShared(t *testing.T) {
+	root := t.TempDir()
+	agent := &projectChatTestAgent{projects: []AgentProjectInfo{
+		{ID: "project-a", Name: "Alpha", RootPath: root},
+		{ID: "project-b", Name: "Beta", RootPath: root},
+	}}
+	engine := NewEngine("test", agent, nil, "", LangEnglish)
+	engine.SetMultiWorkspace(t.TempDir(), filepath.Join(t.TempDir(), "bindings.json"))
+	defer engine.Stop()
+	engine.workspaceBindings.BindAgentProject("project:test", "test:channel", "channel", root, "project-b")
+
+	project, ok := engine.currentAgentProject("test:channel", agent)
+	if !ok || project.ID != "project-b" {
+		t.Fatalf("current project = %+v, ok=%v", project, ok)
+	}
+	card, err := engine.renderProjectListCard("test:channel:user", 1)
+	if err != nil {
+		t.Fatalf("renderProjectListCard: %v", err)
+	}
+	items := cardListItems(card)
+	if len(items) != 2 || items[0].BtnType == "primary" || items[1].BtnType != "primary" {
+		t.Fatalf("project selection highlight = %+v", items)
 	}
 }
 
@@ -700,62 +696,57 @@ func TestChatHistoryCardMessageAutoRefreshesOnceAndDeduplicatesPersistedReply(t 
 	}
 }
 
-func TestBoundChatObserverRestoresAfterRestartAndPinsWorkspace(t *testing.T) {
-	baseDir := t.TempDir()
-	root := filepath.Join(baseDir, "ai-trader")
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatalf("create project root: %v", err)
+func TestChatHistoryTransientTurnDoesNotMatchOlderRepeatedPrompt(t *testing.T) {
+	now := time.Now()
+	turn := chatCardTurnState{
+		requestID:   "feishu-event-2",
+		userContent: "继续",
+		submittedAt: now,
 	}
-	baseAgent, _ := newProjectChatTestData(root, 1)
-	agent := &restoringProjectChatAgent{projectChatTestAgent: baseAgent}
-	platform := &restoringProjectChatPlatform{stubPlatformEngine: &stubPlatformEngine{n: "test"}}
-	storeDir := t.TempDir()
-	engine := NewEngine("test", agent, []Platform{platform}, filepath.Join(storeDir, "sessions.json"), LangChinese)
-	engine.SetMultiWorkspace(baseDir, filepath.Join(storeDir, "bindings.json"))
-	defer engine.Stop()
-
-	sessionKey := "test:channel:user"
-	engine.workspaceBindings.Bind("project:test", "test:channel", "channel", root)
-	workspace := engine.workspacePool.GetOrCreate(normalizeWorkspacePath(root))
-	workspaceSessions := NewSessionManager(filepath.Join(storeDir, "workspace-sessions.json"))
-	workspaceSessions.SwitchToAgentSession(sessionKey, "chat-01", agent.Name(), "Conversation 01")
-	workspace.mu.Lock()
-	workspace.agent = agent
-	workspace.sessions = workspaceSessions
-	workspace.mu.Unlock()
-
-	engine.restoreBoundChatObservers(platform)
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if agent.resumedID() == "chat-01" && workspace.HasActiveTurn() {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	oldEntries := []HistoryEntry{
+		{Role: "user", Content: "继续", Timestamp: now.Add(-time.Minute), TurnID: "turn-1"},
+		{Role: "assistant", Content: "older answer", Timestamp: now.Add(-time.Minute), TurnID: "turn-1"},
 	}
-	if got := agent.resumedID(); got != "chat-01" {
-		t.Fatalf("restored agent session = %q, want chat-01", got)
-	}
-	if !workspace.HasActiveTurn() {
-		t.Fatal("bound Desktop observer did not pin workspace against idle reaping")
+	if got := chatHistorySubmittedUserIndex(oldEntries, turn); got != -1 {
+		t.Fatalf("older repeated prompt matched current turn at index %d", got)
 	}
 
-	engine.SetWorkspaceIdleTimeout(time.Nanosecond)
-	time.Sleep(time.Millisecond)
-	engine.reapIdleWorkspaces()
-	if engine.workspacePool.Get(normalizeWorkspacePath(root)) == nil {
-		t.Fatal("idle reaper removed workspace with active bound-chat observer")
+	currentEntries := append(oldEntries,
+		HistoryEntry{Role: "user", Content: "继续", Timestamp: now.Add(time.Second), TurnID: "turn-2"},
+		HistoryEntry{Role: "assistant", Content: "current answer", Timestamp: now.Add(2 * time.Second), TurnID: "turn-2"},
+	)
+	index := chatHistorySubmittedUserIndex(currentEntries, turn)
+	if index != 2 {
+		t.Fatalf("current repeated prompt index = %d, want 2", index)
 	}
+	if !chatHistoryHasAssistantForUser(currentEntries, index) {
+		t.Fatal("current turn assistant was not correlated by turn ID")
+	}
+}
 
-	agent.live.events <- Event{Type: EventText, Content: "desktop reply"}
-	agent.live.events <- Event{Type: EventResult, SessionID: "chat-01", Done: true}
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if sent := platform.getSent(); len(sent) > 0 && strings.Contains(sent[len(sent)-1], "desktop reply") {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+func TestProjectChatTransientCachesAreBoundedAndExpire(t *testing.T) {
+	now := time.Now()
+	turns := make(map[string]chatCardTurnState)
+	pages := make(map[string]chatHistoryPageState)
+	for i := 0; i < chatCardTurnStateMax+10; i++ {
+		key := fmt.Sprintf("session-%03d", i)
+		access := now.Add(time.Duration(i) * time.Second)
+		turns[key] = chatCardTurnState{submittedAt: access}
+		pages[key] = chatHistoryPageState{page: 1, lastAccess: access}
 	}
-	t.Fatalf("restored observer did not relay Desktop reply: %v", platform.getSent())
+	turns["expired"] = chatCardTurnState{submittedAt: now.Add(-chatCardTurnStateTTL - time.Second)}
+	pages["expired"] = chatHistoryPageState{page: 1, lastAccess: now.Add(-chatHistoryPageStateTTL - time.Second)}
+	pruneChatCardTurns(turns, "session-265", now)
+	pruneChatHistoryPages(pages, "session-265", now)
+	if len(turns) > chatCardTurnStateMax || len(pages) > chatHistoryPageStateMax {
+		t.Fatalf("cache sizes after prune = turns %d pages %d", len(turns), len(pages))
+	}
+	if _, ok := turns["expired"]; ok {
+		t.Fatal("expired card turn was retained")
+	}
+	if _, ok := pages["expired"]; ok {
+		t.Fatal("expired page state was retained")
+	}
 }
 
 func cardListItems(card *Card) []CardListItem {

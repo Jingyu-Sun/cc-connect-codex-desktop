@@ -52,6 +52,8 @@ func TestSessionManager_DiscardActiveUnstartedSession(t *testing.T) {
 		t.Fatalf("switch to first: %v", err)
 	}
 	pending := sm.NewSession("user1", "")
+	pending.MarkPendingProjectChat()
+	sm.Save()
 	sm = NewSessionManager(storePath)
 
 	if !sm.DiscardActiveUnstartedSession("user1") {
@@ -74,6 +76,7 @@ func TestSessionManager_DoesNotDiscardNewSessionAfterUserMessage(t *testing.T) {
 	sm := NewSessionManager("")
 	sm.SwitchToAgentSession("user1", "chat-1", "codex", "first")
 	pending := sm.NewSession("user1", "")
+	pending.MarkPendingProjectChat()
 	pending.TouchUserActivity()
 
 	if sm.DiscardActiveUnstartedSession("user1") {
@@ -81,6 +84,28 @@ func TestSessionManager_DoesNotDiscardNewSessionAfterUserMessage(t *testing.T) {
 	}
 	if got := sm.ActiveSessionID("user1"); got != pending.ID {
 		t.Fatalf("active session = %q, want pending %q", got, pending.ID)
+	}
+}
+
+func TestSessionManager_DoesNotDiscardOrdinaryNamedSession(t *testing.T) {
+	sm := NewSessionManager("")
+	sm.SwitchToAgentSession("user1", "chat-1", "codex", "first")
+	ordinary := sm.NewSession("user1", "research")
+
+	if sm.DiscardActiveUnstartedSession("user1") {
+		t.Fatal("ordinary /new session was discarded as a pending project chat")
+	}
+	if got := sm.ActiveSessionID("user1"); got != ordinary.ID {
+		t.Fatalf("active session = %q, want ordinary session %q", got, ordinary.ID)
+	}
+}
+
+func TestSessionPendingProjectChatClearsWhenAgentIDAssigned(t *testing.T) {
+	s := &Session{}
+	s.MarkPendingProjectChat()
+	s.SetAgentSessionID("thread-1", "codex")
+	if s.IsPendingProjectChat() {
+		t.Fatal("pending project-chat marker survived agent ID assignment")
 	}
 }
 

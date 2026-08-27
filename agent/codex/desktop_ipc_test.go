@@ -79,13 +79,16 @@ func TestDesktopIPCStartTurnUsesDesktopFollowerProtocol(t *testing.T) {
 		})
 	}()
 
-	err := sender.StartTurn(context.Background(), codexDesktopTurnRequest{
+	turnID, err := sender.StartTurn(context.Background(), codexDesktopTurnRequest{
 		ThreadID:        "thread-123",
 		Prompt:          "Hello Codex",
 		SenderRequestID: "feishu-message-123",
 	})
 	if err != nil {
 		t.Fatalf("StartTurn: %v", err)
+	}
+	if turnID != "turn-1" {
+		t.Fatalf("turn ID = %q, want turn-1", turnID)
 	}
 	if err := <-serverDone; err != nil {
 		t.Fatalf("fake Desktop IPC server: %v", err)
@@ -114,7 +117,7 @@ func TestDesktopIPCStartTurnClassifiesNoOwnerForSafeRemount(t *testing.T) {
 		})
 	}()
 
-	err := sender.StartTurn(context.Background(), codexDesktopTurnRequest{
+	_, err := sender.StartTurn(context.Background(), codexDesktopTurnRequest{
 		ThreadID: "thread-without-owner", Prompt: "hello", SenderRequestID: "message-1",
 	})
 	if !isDesktopIPCNoClientError(err) {

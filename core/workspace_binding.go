@@ -43,9 +43,10 @@ func (ft *FlexTime) UnmarshalJSON(b []byte) error {
 
 // WorkspaceBinding maps a channel to a workspace directory.
 type WorkspaceBinding struct {
-	ChannelName string   `json:"channel_name"`
-	Workspace   string   `json:"workspace"`
-	BoundAt     FlexTime `json:"bound_at"`
+	ChannelName    string   `json:"channel_name"`
+	Workspace      string   `json:"workspace"`
+	AgentProjectID string   `json:"agent_project_id,omitempty"`
+	BoundAt        FlexTime `json:"bound_at"`
 }
 
 // WorkspaceBindingManager persists channel->workspace mappings.
@@ -101,6 +102,13 @@ func (m *WorkspaceBindingManager) lookupLocked(projectKey, channelKey string) *W
 }
 
 func (m *WorkspaceBindingManager) Bind(projectKey, channelKey, channelName, workspace string) {
+	m.BindAgentProject(projectKey, channelKey, channelName, workspace, "")
+}
+
+// BindAgentProject persists a first-party agent project identity alongside
+// the workspace path. The ID disambiguates Desktop projects that share a cwd;
+// older and generic workspace bindings continue to work with an empty ID.
+func (m *WorkspaceBindingManager) BindAgentProject(projectKey, channelKey, channelName, workspace, agentProjectID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.refreshLocked()
@@ -108,9 +116,10 @@ func (m *WorkspaceBindingManager) Bind(projectKey, channelKey, channelName, work
 		m.bindings[projectKey] = make(map[string]*WorkspaceBinding)
 	}
 	m.bindings[projectKey][channelKey] = &WorkspaceBinding{
-		ChannelName: channelName,
-		Workspace:   workspace,
-		BoundAt:     FlexTime{time.Now()},
+		ChannelName:    channelName,
+		Workspace:      workspace,
+		AgentProjectID: strings.TrimSpace(agentProjectID),
+		BoundAt:        FlexTime{time.Now()},
 	}
 	m.saveLocked()
 }

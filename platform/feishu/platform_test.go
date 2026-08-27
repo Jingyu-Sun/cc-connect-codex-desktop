@@ -15,6 +15,7 @@ import (
 	"time"
 
 	lark "github.com/larksuite/oapi-sdk-go/v3"
+	larkevent "github.com/larksuite/oapi-sdk-go/v3/event"
 
 	"github.com/chenhg5/cc-connect/core"
 	callback "github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
@@ -311,6 +312,182 @@ func TestInteractivePlatform_CardActionPassesCardSenderToHandler(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected card action message")
+	}
+}
+
+func TestInteractivePlatform_CardActionRejectsUnauthorizedUser(t *testing.T) {
+	platformAny, err := New(map[string]any{
+		"app_id": "cli_xxx", "app_secret": "secret", "enable_feishu_card": true,
+		"allow_from": "ou_allowed",
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	ip := platformAny.(*interactivePlatform)
+	dispatched := make(chan struct{}, 1)
+	ip.handler = func(core.Platform, *core.Message) { dispatched <- struct{}{} }
+
+	resp, err := ip.onCardAction(&callback.CardActionTriggerEvent{
+		EventV2Base: &larkevent.EventV2Base{Header: &larkevent.EventHeader{EventID: "evt_unauthorized"}},
+		Event: &callback.CardActionTriggerRequest{
+			Operator: &callback.Operator{OpenID: "ou_denied"},
+			Action:   &callback.CallBackAction{Value: map[string]any{"action": "cmd:/help"}},
+			Context:  &callback.Context{OpenChatID: "oc_test_chat", OpenMessageID: "om_test_message"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("onCardAction() error = %v", err)
+	}
+	if resp == nil || resp.Toast == nil || resp.Toast.Type != "error" {
+		t.Fatalf("response = %#v, want authorization error toast", resp)
+	}
+	select {
+	case <-dispatched:
+		t.Fatal("unauthorized card action reached core handler")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestInteractivePlatform_CardActionRejectsForeignSessionKey(t *testing.T) {
+	platformAny, err := New(map[string]any{
+		"app_id": "cli_xxx", "app_secret": "secret", "enable_feishu_card": true,
+		"allow_from": "ou_allowed",
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	ip := platformAny.(*interactivePlatform)
+	dispatched := make(chan struct{}, 1)
+	ip.handler = func(core.Platform, *core.Message) { dispatched <- struct{}{} }
+
+	resp, err := ip.onCardAction(&callback.CardActionTriggerEvent{
+		EventV2Base: &larkevent.EventV2Base{Header: &larkevent.EventHeader{EventID: "evt_foreign_session"}},
+		Event: &callback.CardActionTriggerRequest{
+			Operator: &callback.Operator{OpenID: "ou_allowed"},
+			Action: &callback.CallBackAction{Value: map[string]any{
+				"action":      "cmd:/help",
+				"session_key": "feishu:oc_other_chat:ou_allowed",
+			}},
+			Context: &callback.Context{OpenChatID: "oc_test_chat", OpenMessageID: "om_test_message"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("onCardAction() error = %v", err)
+	}
+	if resp == nil || resp.Toast == nil || resp.Toast.Type != "error" {
+		t.Fatalf("response = %#v, want authorization error toast", resp)
+	}
+	select {
+	case <-dispatched:
+		t.Fatal("foreign session key reached core handler")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestInteractivePlatform_CardActionRejectsUnauthorizedChat(t *testing.T) {
+	platformAny, err := New(map[string]any{
+		"app_id": "cli_xxx", "app_secret": "secret", "enable_feishu_card": true,
+		"allow_from": "ou_allowed", "allow_chat": "oc_allowed",
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	ip := platformAny.(*interactivePlatform)
+	dispatched := make(chan struct{}, 1)
+	ip.handler = func(core.Platform, *core.Message) { dispatched <- struct{}{} }
+	resp, err := ip.onCardAction(&callback.CardActionTriggerEvent{
+		EventV2Base: &larkevent.EventV2Base{Header: &larkevent.EventHeader{EventID: "evt_wrong_chat"}},
+		Event: &callback.CardActionTriggerRequest{
+			Operator: &callback.Operator{OpenID: "ou_allowed"},
+			Action:   &callback.CallBackAction{Value: map[string]any{"action": "cmd:/help"}},
+			Context:  &callback.Context{OpenChatID: "oc_denied", OpenMessageID: "om_test_message"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("onCardAction() error = %v", err)
+	}
+	if resp == nil || resp.Toast == nil || resp.Toast.Type != "error" {
+		t.Fatalf("response = %#v, want authorization error toast", resp)
+	}
+	select {
+	case <-dispatched:
+		t.Fatal("unauthorized chat action reached core handler")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestInteractivePlatform_CardActionEventIDIsIdempotent(t *testing.T) {
+	platformAny, err := New(map[string]any{
+		"app_id": "cli_xxx", "app_secret": "secret", "enable_feishu_card": true,
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	ip := platformAny.(*interactivePlatform)
+	dispatched := make(chan *core.Message, 2)
+	ip.handler = func(_ core.Platform, msg *core.Message) { dispatched <- msg }
+
+	event := &callback.CardActionTriggerEvent{
+		EventV2Base: &larkevent.EventV2Base{Header: &larkevent.EventHeader{EventID: "evt_retry_once"}},
+		Event: &callback.CardActionTriggerRequest{
+			Operator: &callback.Operator{OpenID: "ou_test_user"},
+			Action:   &callback.CallBackAction{Value: map[string]any{"action": "cmd:/help"}},
+			Context:  &callback.Context{OpenChatID: "oc_test_chat", OpenMessageID: "om_test_message"},
+		},
+	}
+	if _, err := ip.onCardAction(event); err != nil {
+		t.Fatalf("first onCardAction() error = %v", err)
+	}
+	if _, err := ip.onCardAction(event); err != nil {
+		t.Fatalf("retry onCardAction() error = %v", err)
+	}
+
+	select {
+	case msg := <-dispatched:
+		if msg.Content != "/help" {
+			t.Fatalf("content = %q, want /help", msg.Content)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected first card action dispatch")
+	}
+	select {
+	case msg := <-dispatched:
+		t.Fatalf("duplicate event dispatched again: %+v", msg)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestInteractivePlatform_CardActionHonorsGroupOnlyForKnownP2PChat(t *testing.T) {
+	platformAny, err := New(map[string]any{
+		"app_id": "cli_xxx", "app_secret": "secret", "enable_feishu_card": true,
+		"group_only": true,
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	ip := platformAny.(*interactivePlatform)
+	ip.chatTypes.Store("oc_p2p", "p2p")
+	dispatched := make(chan struct{}, 1)
+	ip.handler = func(core.Platform, *core.Message) { dispatched <- struct{}{} }
+
+	resp, err := ip.onCardAction(&callback.CardActionTriggerEvent{
+		EventV2Base: &larkevent.EventV2Base{Header: &larkevent.EventHeader{EventID: "evt_group_only"}},
+		Event: &callback.CardActionTriggerRequest{
+			Operator: &callback.Operator{OpenID: "ou_test_user"},
+			Action:   &callback.CallBackAction{Value: map[string]any{"action": "cmd:/help"}},
+			Context:  &callback.Context{OpenChatID: "oc_p2p", OpenMessageID: "om_test_message"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("onCardAction() error = %v", err)
+	}
+	if resp == nil || resp.Toast == nil || resp.Toast.Type != "error" {
+		t.Fatalf("response = %#v, want authorization error toast", resp)
+	}
+	select {
+	case <-dispatched:
+		t.Fatal("p2p card action reached core handler with group_only=true")
+	case <-time.After(100 * time.Millisecond):
 	}
 }
 
@@ -2452,7 +2629,7 @@ func TestCmdAction_WithAfterClick_SessionKeyRoutes(t *testing.T) {
 		t.Fatalf("platform type = %T, want *interactivePlatform", platformAny)
 	}
 
-	const wantSessionKey = "custom-session-abc"
+	const wantSessionKey = "feishu:oc_chat1:ou_user1"
 	msgCh := make(chan *core.Message, 1)
 	ip.handler = func(_ core.Platform, msg *core.Message) { msgCh <- msg }
 

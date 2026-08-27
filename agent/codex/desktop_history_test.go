@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestRefreshDesktopHistoryCacheParsesOnlyCompleteAppendedLines(t *testing.T) {
@@ -92,6 +93,26 @@ func TestParseDesktopHistoryLineKeepsCommentaryForAbortedTurn(t *testing.T) {
 	}
 	if cache.running {
 		t.Fatal("turn_aborted did not mark history idle")
+	}
+}
+
+func TestPruneDesktopHistoryCachesBoundsAndExpires(t *testing.T) {
+	now := time.Now()
+	caches := make(map[string]*desktopHistoryCache)
+	for i := 0; i < desktopHistoryCacheMax+10; i++ {
+		id := fmt.Sprintf("chat-%03d", i)
+		caches[id] = &desktopHistoryCache{lastAccess: now.Add(time.Duration(i) * time.Second)}
+	}
+	caches["expired"] = &desktopHistoryCache{lastAccess: now.Add(-desktopHistoryCacheTTL - time.Second)}
+	pruneDesktopHistoryCaches(caches, "chat-073", now)
+	if len(caches) > desktopHistoryCacheMax {
+		t.Fatalf("cache size = %d, want at most %d", len(caches), desktopHistoryCacheMax)
+	}
+	if _, ok := caches["expired"]; ok {
+		t.Fatal("expired Desktop history cache was retained")
+	}
+	if _, ok := caches["chat-073"]; !ok {
+		t.Fatal("active Desktop history cache was pruned")
 	}
 }
 

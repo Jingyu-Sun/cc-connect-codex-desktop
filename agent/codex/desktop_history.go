@@ -9,12 +9,14 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/chenhg5/cc-connect/core"
 )
 
 type desktopHistoryCache struct {
+	mu           sync.Mutex
 	path         string
 	offset       int64
 	observedSize int64
@@ -23,7 +25,13 @@ type desktopHistoryCache struct {
 	settledTurns map[string]bool
 	currentTurn  string
 	running      bool
+	lastAccess   time.Time
 }
+
+const (
+	desktopHistoryCacheMax = 64
+	desktopHistoryCacheTTL = 30 * time.Minute
+)
 
 type desktopHistoryEntry struct {
 	entry  core.HistoryEntry
@@ -56,16 +64,22 @@ func (a *Agent) GetProjectChatHistoryPage(ctx context.Context, chatID string, pa
 	}
 
 	a.historyMu.Lock()
-	defer a.historyMu.Unlock()
 	if a.desktopHistory == nil {
 		a.desktopHistory = make(map[string]*desktopHistoryCache)
 	}
+	now := time.Now()
+	pruneDesktopHistoryCaches(a.desktopHistory, chatID, now)
 	cache := a.desktopHistory[chatID]
 	if cache == nil || cache.path != record.RolloutPath {
-		cache = &desktopHistoryCache{path: record.RolloutPath}
+		cache = &desktopHistoryCache{path: record.RolloutPath, lastAccess: now}
 		a.desktopHistory[chatID] = cache
 		refresh = true
 	}
+	cache.lastAccess = now
+	a.historyMu.Unlock()
+
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
 	if refresh {
 		if err := refreshDesktopHistoryCache(ctx, cache); err != nil {
 			return core.AgentChatHistoryPage{}, err
@@ -98,6 +112,38 @@ func (a *Agent) GetProjectChatHistoryPage(ctx context.Context, chatID string, pa
 		Running:      cache.running,
 		UpdatedAt:    cache.modifiedAt,
 	}, nil
+}
+
+func pruneDesktopHistoryCaches(caches map[string]*desktopHistoryCache, keepID string, now time.Time) {
+	for id, cache := range caches {
+		if id == keepID || cache == nil {
+			continue
+		}
+		if !cache.lastAccess.IsZero() && now.Sub(cache.lastAccess) > desktopHistoryCacheTTL {
+			delete(caches, id)
+		}
+	}
+	limit := desktopHistoryCacheMax
+	if _, exists := caches[keepID]; !exists {
+		limit--
+	}
+	for len(caches) > limit {
+		oldestID := ""
+		var oldest time.Time
+		for id, cache := range caches {
+			if id == keepID || cache == nil {
+				continue
+			}
+			if oldestID == "" || cache.lastAccess.Before(oldest) {
+				oldestID = id
+				oldest = cache.lastAccess
+			}
+		}
+		if oldestID == "" {
+			return
+		}
+		delete(caches, oldestID)
+	}
 }
 
 func refreshDesktopHistoryCache(ctx context.Context, cache *desktopHistoryCache) error {
@@ -193,6 +239,7 @@ func parseDesktopHistoryLine(line []byte, cache *desktopHistoryCache) {
 	}
 
 	var item struct {
+		ID      string `json:"id"`
 		Role    string `json:"role"`
 		Phase   string `json:"phase"`
 		Content []struct {
@@ -224,7 +271,10 @@ func parseDesktopHistoryLine(line []byte, cache *desktopHistoryCache) {
 			continue
 		}
 		cache.entries = append(cache.entries, desktopHistoryEntry{
-			entry: core.HistoryEntry{Role: role, Content: content.Text, Timestamp: timestamp},
+			entry: core.HistoryEntry{
+				Role: role, Content: content.Text, Timestamp: timestamp,
+				ID: strings.TrimSpace(item.ID), TurnID: turnID,
+			},
 			phase: phase, turnID: turnID,
 		})
 	}

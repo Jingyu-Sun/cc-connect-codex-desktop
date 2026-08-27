@@ -26,8 +26,6 @@ type codexDesktopThread struct {
 
 type codexDesktopThreadStore interface {
 	Lookup(ctx context.Context, threadID string) (codexDesktopThread, error)
-	VisibleIDs(ctx context.Context, rootPath string) (map[string]struct{}, error)
-	FindNew(ctx context.Context, rootPath string, previous map[string]struct{}) (codexDesktopThread, error)
 }
 
 type sqliteDesktopThreadStore struct {
@@ -73,80 +71,6 @@ func (s *sqliteDesktopThreadStore) Lookup(ctx context.Context, threadID string) 
 	return record, nil
 }
 
-func (s *sqliteDesktopThreadStore) VisibleIDs(ctx context.Context, rootPath string) (map[string]struct{}, error) {
-	db, err := openCodexStateDB(ctx, s.codexHome)
-	if err != nil {
-		return nil, err
-	}
-	defer db.Close()
-	columns, err := sqliteTableColumns(ctx, db, "threads")
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(`
-		SELECT id FROM threads WHERE %s AND cwd = ?`, desktopThreadWhere(columns)), normalizeDesktopRoot(rootPath))
-	if err != nil {
-		return nil, fmt.Errorf("codex: list Desktop chat ids: %w", err)
-	}
-	defer rows.Close()
-	ids := make(map[string]struct{})
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("codex: scan Desktop chat id: %w", err)
-		}
-		ids[id] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("codex: iterate Desktop chat ids: %w", err)
-	}
-	return ids, nil
-}
-
-func (s *sqliteDesktopThreadStore) FindNew(ctx context.Context, rootPath string, previous map[string]struct{}) (codexDesktopThread, error) {
-	db, err := openCodexStateDB(ctx, s.codexHome)
-	if err != nil {
-		return codexDesktopThread{}, err
-	}
-	defer db.Close()
-	columns, err := sqliteTableColumns(ctx, db, "threads")
-	if err != nil {
-		return codexDesktopThread{}, err
-	}
-	if !columns["rollout_path"] {
-		return codexDesktopThread{}, fmt.Errorf("codex: threads table is missing rollout_path")
-	}
-	updatedExpr := "updated_at"
-	if columns["recency_at"] {
-		updatedExpr = "COALESCE(NULLIF(recency_at, 0), updated_at)"
-	}
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(`
-		SELECT id, cwd, rollout_path
-		FROM threads
-		WHERE %s AND cwd = ? AND rollout_path IS NOT NULL AND rollout_path <> ''
-		ORDER BY %s DESC`, desktopThreadWhere(columns), updatedExpr), normalizeDesktopRoot(rootPath))
-	if err != nil {
-		return codexDesktopThread{}, fmt.Errorf("codex: find new Desktop chat: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var record codexDesktopThread
-		if err := rows.Scan(&record.ID, &record.RootPath, &record.RolloutPath); err != nil {
-			return codexDesktopThread{}, fmt.Errorf("codex: scan new Desktop chat: %w", err)
-		}
-		if _, exists := previous[record.ID]; exists {
-			continue
-		}
-		record.RootPath = normalizeDesktopRoot(record.RootPath)
-		record.RolloutPath = strings.TrimSpace(record.RolloutPath)
-		return record, nil
-	}
-	if err := rows.Err(); err != nil {
-		return codexDesktopThread{}, fmt.Errorf("codex: iterate new Desktop chats: %w", err)
-	}
-	return codexDesktopThread{}, sql.ErrNoRows
-}
-
 // ListProjects returns the project groups shown by Codex Desktop. Newer
 // Codex databases have explicit projects/project_roots tables. Some Desktop
 // releases (including the schema that first introduced those tables) leave
@@ -180,14 +104,21 @@ func (a *Agent) ListProjects(ctx context.Context) ([]core.AgentProjectInfo, erro
 		return nil, err
 	}
 	if len(projects) > 0 {
+		var roots []string
+		for _, project := range projects {
+			roots = append(roots, project.RootPaths...)
+		}
+		stats, statsErr := desktopRootChatStats(ctx, db, roots)
+		if statsErr != nil {
+			return nil, statsErr
+		}
 		for i := range projects {
-			chats, chatErr := listCodexDesktopChats(ctx, db, projects[i].RootPath)
-			if chatErr != nil {
-				return nil, chatErr
-			}
-			projects[i].ChatCount = len(chats)
-			if len(chats) > 0 {
-				projects[i].ModifiedAt = chats[0].ModifiedAt
+			for _, root := range projects[i].RootPaths {
+				stat := stats[root]
+				projects[i].ChatCount += stat.count
+				if stat.modified.After(projects[i].ModifiedAt) {
+					projects[i].ModifiedAt = stat.modified
+				}
 			}
 		}
 		return projects, nil
@@ -207,29 +138,8 @@ type codexGlobalState struct {
 	LocalProjects map[string]codexGlobalProject `json:"local-projects"`
 	ProjectOrder  []string                      `json:"project-order"`
 	ElectronState struct {
-		UnifiedProjectOrder  []string          `json:"unified-sidebar-project-order-v1"`
-		ComposerPromptDrafts map[string]string `json:"composer-prompt-drafts-v1"`
+		UnifiedProjectOrder []string `json:"unified-sidebar-project-order-v1"`
 	} `json:"electron-persisted-atom-state"`
-}
-
-func codexDesktopComposerKnownEmpty(codexHome, threadID string) (bool, error) {
-	threadID = strings.TrimSpace(threadID)
-	if threadID == "" || strings.TrimSpace(codexHome) == "" {
-		return false, nil
-	}
-	state, err := readCodexGlobalState(codexHome)
-	if err != nil {
-		return false, err
-	}
-	if state == nil {
-		return false, nil
-	}
-	for _, key := range []string{"local:" + threadID, threadID} {
-		if strings.TrimSpace(state.ElectronState.ComposerPromptDrafts[key]) != "" {
-			return false, fmt.Errorf("Codex Desktop composer contains an unsent draft; clear it in Codex Desktop before sending from Feishu")
-		}
-	}
-	return true, nil
 }
 
 func listCodexSidebarProjects(ctx context.Context, db *sql.DB, codexHome string) ([]core.AgentProjectInfo, error) {
@@ -252,13 +162,32 @@ func listCodexSidebarProjects(ctx context.Context, db *sql.DB, codexHome string)
 	if len(order) == 0 {
 		order = append(order, state.ProjectOrder...)
 	}
-	if len(order) == 0 {
-		for id := range state.LocalProjects {
-			order = append(order, id)
+	ordered := make(map[string]struct{}, len(order))
+	for _, id := range order {
+		ordered[id] = struct{}{}
+	}
+	var unordered []string
+	for id := range state.LocalProjects {
+		if _, ok := ordered[id]; !ok {
+			unordered = append(unordered, id)
 		}
-		sort.SliceStable(order, func(i, j int) bool {
-			return state.LocalProjects[order[i]].UpdatedAt > state.LocalProjects[order[j]].UpdatedAt
-		})
+	}
+	sort.SliceStable(unordered, func(i, j int) bool {
+		left, right := state.LocalProjects[unordered[i]], state.LocalProjects[unordered[j]]
+		if left.UpdatedAt == right.UpdatedAt {
+			return unordered[i] < unordered[j]
+		}
+		return left.UpdatedAt > right.UpdatedAt
+	})
+	order = append(order, unordered...)
+
+	allRoots := make([]string, 0, len(state.LocalProjects))
+	for _, persisted := range state.LocalProjects {
+		allRoots = append(allRoots, normalizeDesktopRoots(persisted.RootPaths)...)
+	}
+	stats, err := desktopRootChatStats(ctx, db, allRoots)
+	if err != nil {
+		return nil, err
 	}
 
 	seen := make(map[string]struct{}, len(order))
@@ -272,10 +201,11 @@ func listCodexSidebarProjects(ctx context.Context, db *sql.DB, codexHome string)
 		if !ok || len(persisted.RootPaths) == 0 {
 			continue
 		}
-		root := normalizeDesktopRoot(persisted.RootPaths[0])
-		if root == "" {
+		roots := normalizeDesktopRoots(persisted.RootPaths)
+		if len(roots) == 0 {
 			continue
 		}
+		root := roots[0]
 		name := normalizeDesktopTitle(persisted.Name)
 		if name == "Untitled" {
 			name = filepath.Base(root)
@@ -284,15 +214,15 @@ func listCodexSidebarProjects(ctx context.Context, db *sql.DB, codexHome string)
 			ID:         firstNonEmpty(strings.TrimSpace(persisted.ID), id),
 			Name:       name,
 			RootPath:   root,
+			RootPaths:  roots,
 			ModifiedAt: unixTime(persisted.UpdatedAt),
 		}
-		chats, chatErr := listCodexDesktopChats(ctx, db, root)
-		if chatErr != nil {
-			return nil, chatErr
-		}
-		project.ChatCount = len(chats)
-		if len(chats) > 0 && chats[0].ModifiedAt.After(project.ModifiedAt) {
-			project.ModifiedAt = chats[0].ModifiedAt
+		for _, projectRoot := range roots {
+			stat := stats[projectRoot]
+			project.ChatCount += stat.count
+			if stat.modified.After(project.ModifiedAt) {
+				project.ModifiedAt = stat.modified
+			}
 		}
 		projects = append(projects, project)
 	}
@@ -348,7 +278,42 @@ func (a *Agent) ListProjectChats(ctx context.Context, rootPath string) ([]core.A
 		return nil, err
 	}
 	defer db.Close()
-	return listCodexDesktopChats(ctx, db, rootPath)
+	roots := []string{normalizeDesktopRoot(rootPath)}
+	if state, stateErr := readCodexGlobalState(codexHome); stateErr == nil && state != nil {
+		for _, project := range state.LocalProjects {
+			projectRoots := normalizeDesktopRoots(project.RootPaths)
+			for _, candidate := range projectRoots {
+				if candidate == roots[0] {
+					roots = projectRoots
+					break
+				}
+			}
+		}
+	}
+	return listCodexDesktopChatsForRoots(ctx, db, roots)
+}
+
+func (a *Agent) ListProjectChatsForProject(ctx context.Context, project core.AgentProjectInfo) ([]core.AgentChatInfo, error) {
+	a.mu.RLock()
+	codexHome := a.codexHome
+	a.mu.RUnlock()
+	db, err := openCodexStateDB(ctx, codexHome)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	roots := project.RootPaths
+	if len(roots) == 0 {
+		roots = []string{project.RootPath}
+	}
+	chats, err := listCodexDesktopChatsForRoots(ctx, db, roots)
+	if err != nil {
+		return nil, err
+	}
+	for i := range chats {
+		chats[i].ProjectID = project.ID
+	}
+	return chats, nil
 }
 
 func openCodexStateDB(ctx context.Context, explicitHome string) (*sql.DB, error) {
@@ -396,30 +361,32 @@ func listPersistedCodexProjects(ctx context.Context, db *sql.DB) ([]core.AgentPr
 		SELECT p.id, p.name, pr.path
 		FROM projects p
 		JOIN project_roots pr ON pr.project_id = p.id
-		WHERE pr.position = (
-			SELECT MIN(pr2.position)
-			FROM project_roots pr2
-			WHERE pr2.project_id = p.id
-		)
-		ORDER BY p.position ASC`)
+		ORDER BY p.position ASC, p.id ASC, pr.position ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("codex: list persisted projects: %w", err)
 	}
 	defer rows.Close()
 
 	var projects []core.AgentProjectInfo
+	byID := make(map[string]int)
 	for rows.Next() {
-		var project core.AgentProjectInfo
-		if err := rows.Scan(&project.ID, &project.Name, &project.RootPath); err != nil {
+		var id, name, root string
+		if err := rows.Scan(&id, &name, &root); err != nil {
 			return nil, fmt.Errorf("codex: scan persisted project: %w", err)
 		}
-		project.RootPath = normalizeDesktopRoot(project.RootPath)
-		if project.RootPath == "" {
+		root = normalizeDesktopRoot(root)
+		if root == "" {
 			continue
 		}
+		if index, ok := byID[id]; ok {
+			projects[index].RootPaths = append(projects[index].RootPaths, root)
+			continue
+		}
+		project := core.AgentProjectInfo{ID: id, Name: name, RootPath: root, RootPaths: []string{root}}
 		if strings.TrimSpace(project.Name) == "" {
 			project.Name = filepath.Base(project.RootPath)
 		}
+		byID[id] = len(projects)
 		projects = append(projects, project)
 	}
 	if err := rows.Err(); err != nil {
@@ -447,7 +414,7 @@ func listCWDGroupedCodexProjects(ctx context.Context, db *sql.DB) ([]core.AgentP
 		FROM threads
 		WHERE %s AND cwd <> ''
 		GROUP BY cwd
-		ORDER BY MAX(%s) DESC`, updatedExpr, where, updatedExpr)
+		ORDER BY MAX(%s) DESC, cwd ASC`, updatedExpr, where, updatedExpr)
 
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
@@ -471,6 +438,7 @@ func listCWDGroupedCodexProjects(ctx context.Context, db *sql.DB) ([]core.AgentP
 			ID:         "cwd:" + root,
 			Name:       filepath.Base(root),
 			RootPath:   root,
+			RootPaths:  []string{root},
 			ChatCount:  count,
 			ModifiedAt: unixTime(modified),
 		})
@@ -483,6 +451,10 @@ func listCWDGroupedCodexProjects(ctx context.Context, db *sql.DB) ([]core.AgentP
 }
 
 func listCodexDesktopChats(ctx context.Context, db *sql.DB, rootPath string) ([]core.AgentChatInfo, error) {
+	return listCodexDesktopChatsForRoots(ctx, db, []string{rootPath})
+}
+
+func listCodexDesktopChatsForRoots(ctx context.Context, db *sql.DB, rootPaths []string) ([]core.AgentChatInfo, error) {
 	columns, err := sqliteTableColumns(ctx, db, "threads")
 	if err != nil {
 		return nil, err
@@ -508,13 +480,22 @@ func listCodexDesktopChats(ctx context.Context, db *sql.DB, rootPath string) ([]
 	if columns["recency_at"] {
 		updatedExpr = "COALESCE(NULLIF(recency_at, 0), updated_at)"
 	}
+	roots := normalizeDesktopRoots(rootPaths)
+	if len(roots) == 0 {
+		return nil, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(roots)), ",")
 	query := fmt.Sprintf(`
-		SELECT id, %s, created_at, %s
+		SELECT id, cwd, %s, created_at, %s
 		FROM threads
-		WHERE %s AND cwd = ?
-		ORDER BY %s DESC`, titleExpr, updatedExpr, desktopThreadWhere(columns), updatedExpr)
+		WHERE %s AND cwd IN (%s)
+		ORDER BY %s DESC, id ASC`, titleExpr, updatedExpr, desktopThreadWhere(columns), placeholders, updatedExpr)
 
-	rows, err := db.QueryContext(ctx, query, normalizeDesktopRoot(rootPath))
+	args := make([]any, len(roots))
+	for i := range roots {
+		args[i] = roots[i]
+	}
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("codex: list desktop chats: %w", err)
 	}
@@ -523,11 +504,12 @@ func listCodexDesktopChats(ctx context.Context, db *sql.DB, rootPath string) ([]
 	var chats []core.AgentChatInfo
 	for rows.Next() {
 		var chat core.AgentChatInfo
+		var root string
 		var created, modified int64
-		if err := rows.Scan(&chat.ID, &chat.Title, &created, &modified); err != nil {
+		if err := rows.Scan(&chat.ID, &root, &chat.Title, &created, &modified); err != nil {
 			return nil, fmt.Errorf("codex: scan desktop chat: %w", err)
 		}
-		chat.RootPath = normalizeDesktopRoot(rootPath)
+		chat.RootPath = normalizeDesktopRoot(root)
 		chat.ProjectID = "cwd:" + chat.RootPath
 		chat.Title = normalizeDesktopTitle(chat.Title)
 		chat.CreatedAt = unixTime(created)
@@ -538,6 +520,69 @@ func listCodexDesktopChats(ctx context.Context, db *sql.DB, rootPath string) ([]
 		return nil, fmt.Errorf("codex: iterate desktop chats: %w", err)
 	}
 	return chats, nil
+}
+
+type desktopRootChatStat struct {
+	count    int
+	modified time.Time
+}
+
+func desktopRootChatStats(ctx context.Context, db *sql.DB, rootPaths []string) (map[string]desktopRootChatStat, error) {
+	roots := normalizeDesktopRoots(rootPaths)
+	stats := make(map[string]desktopRootChatStat, len(roots))
+	if len(roots) == 0 {
+		return stats, nil
+	}
+	columns, err := sqliteTableColumns(ctx, db, "threads")
+	if err != nil {
+		return nil, err
+	}
+	updatedExpr := "updated_at"
+	if columns["recency_at"] {
+		updatedExpr = "COALESCE(NULLIF(recency_at, 0), updated_at)"
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(roots)), ",")
+	query := fmt.Sprintf(`SELECT cwd, COUNT(*), MAX(%s) FROM threads
+		WHERE %s AND cwd IN (%s) GROUP BY cwd`, updatedExpr, desktopThreadWhere(columns), placeholders)
+	args := make([]any, len(roots))
+	for i := range roots {
+		args[i] = roots[i]
+	}
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("codex: summarize Desktop project chats: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var root string
+		var count int
+		var modified int64
+		if err := rows.Scan(&root, &count, &modified); err != nil {
+			return nil, fmt.Errorf("codex: scan Desktop project summary: %w", err)
+		}
+		stats[normalizeDesktopRoot(root)] = desktopRootChatStat{count: count, modified: unixTime(modified)}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("codex: iterate Desktop project summary: %w", err)
+	}
+	return stats, nil
+}
+
+func normalizeDesktopRoots(paths []string) []string {
+	seen := make(map[string]struct{}, len(paths))
+	roots := make([]string, 0, len(paths))
+	for _, path := range paths {
+		root := normalizeDesktopRoot(path)
+		if root == "" {
+			continue
+		}
+		if _, duplicate := seen[root]; duplicate {
+			continue
+		}
+		seen[root] = struct{}{}
+		roots = append(roots, root)
+	}
+	return roots
 }
 
 func desktopThreadWhere(columns map[string]bool) string {

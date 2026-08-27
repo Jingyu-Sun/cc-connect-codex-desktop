@@ -101,12 +101,14 @@ func TestDesktopIndex_UsesDesktopSidebarNamesAndUnifiedOrder(t *testing.T) {
 	codexHome := t.TempDir()
 	db := createDesktopIndexTestDB(t, filepath.Join(codexHome, "state_5.sqlite"), false)
 	localRoot := filepath.Join(t.TempDir(), "ai-trader")
+	localSecondRoot := filepath.Join(t.TempDir(), "ai-trader-research")
 	chatGPTProjectID := "g-p-visible"
 	chatGPTRoot := filepath.Join(codexHome, ".chatgpt-projects", chatGPTProjectID)
 	for _, row := range []struct {
 		id, cwd, title string
 	}{
 		{id: "chat-local", cwd: localRoot, title: "Local chat"},
+		{id: "chat-local-second", cwd: localSecondRoot, title: "Second root chat"},
 		{id: "chat-gpt", cwd: chatGPTRoot, title: "分析YouTube偏好并生成日报"},
 	} {
 		if _, err := db.Exec(`INSERT INTO threads
@@ -121,7 +123,7 @@ func TestDesktopIndex_UsesDesktopSidebarNamesAndUnifiedOrder(t *testing.T) {
 
 	state := codexGlobalState{
 		LocalProjects: map[string]codexGlobalProject{
-			"local-ai": {ID: "local-ai", Name: "ai-trader", RootPaths: []string{localRoot}, UpdatedAt: 1000},
+			"local-ai": {ID: "local-ai", Name: "ai-trader", RootPaths: []string{localRoot, localSecondRoot}, UpdatedAt: 1000},
 			chatGPTProjectID: {
 				ID: chatGPTProjectID, Name: "yt preference analysis",
 				RootPaths: []string{chatGPTRoot}, UpdatedAt: 2000,
@@ -146,14 +148,33 @@ func TestDesktopIndex_UsesDesktopSidebarNamesAndUnifiedOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListProjects: %v", err)
 	}
-	if len(projects) != 2 {
-		t.Fatalf("ListProjects returned %d, want exactly the 2 sidebar projects: %+v", len(projects), projects)
+	if len(projects) != 3 {
+		t.Fatalf("ListProjects returned %d, want ordered projects plus the omitted project: %+v", len(projects), projects)
 	}
 	if projects[0].ID != chatGPTProjectID || projects[0].Name != "yt preference analysis" || projects[0].RootPath != chatGPTRoot || projects[0].ChatCount != 1 {
 		t.Fatalf("first sidebar project = %+v", projects[0])
 	}
-	if projects[1].ID != "local-ai" || projects[1].Name != "ai-trader" {
+	if projects[1].ID != "local-ai" || projects[1].Name != "ai-trader" || projects[1].ChatCount != 2 || len(projects[1].RootPaths) != 2 {
 		t.Fatalf("second sidebar project = %+v", projects[1])
+	}
+	if projects[2].ID != "not-in-sidebar" {
+		t.Fatalf("unordered sidebar project was not appended: %+v", projects)
+	}
+	chats, err := agent.ListProjectChats(context.Background(), localRoot)
+	if err != nil {
+		t.Fatalf("ListProjectChats for multi-root project: %v", err)
+	}
+	if len(chats) != 2 || chats[0].ID != "chat-local" || chats[1].ID != "chat-local-second" {
+		t.Fatalf("multi-root chats = %+v", chats)
+	}
+	exactChats, err := agent.ListProjectChatsForProject(context.Background(), projects[1])
+	if err != nil {
+		t.Fatalf("ListProjectChatsForProject: %v", err)
+	}
+	for _, chat := range exactChats {
+		if chat.ProjectID != "local-ai" {
+			t.Fatalf("exact project chat lost project identity: %+v", chat)
+		}
 	}
 }
 
@@ -206,11 +227,13 @@ func TestDesktopValidateSessionIDRequiresVisibleChatInCurrentProject(t *testing.
 	codexHome := t.TempDir()
 	db := createDesktopIndexTestDB(t, filepath.Join(codexHome, "state_5.sqlite"), false)
 	root := filepath.Join(t.TempDir(), "project-a")
+	siblingRoot := filepath.Join(t.TempDir(), "project-a-docs")
 	otherRoot := filepath.Join(t.TempDir(), "project-b")
 	for _, row := range []struct {
 		id, cwd, source string
 	}{
 		{id: "desktop-current", cwd: root, source: "vscode"},
+		{id: "desktop-sibling", cwd: siblingRoot, source: "vscode"},
 		{id: "desktop-other", cwd: otherRoot, source: "vscode"},
 		{id: "exec-current", cwd: root, source: "exec"},
 	} {
@@ -223,10 +246,23 @@ func TestDesktopValidateSessionIDRequiresVisibleChatInCurrentProject(t *testing.
 	if err := db.Close(); err != nil {
 		t.Fatalf("close db: %v", err)
 	}
+	stateData, err := json.Marshal(codexGlobalState{LocalProjects: map[string]codexGlobalProject{
+		"project-a": {ID: "project-a", RootPaths: []string{root, siblingRoot}},
+		"project-b": {ID: "project-b", RootPaths: []string{otherRoot}},
+	}})
+	if err != nil {
+		t.Fatalf("marshal global state: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(codexHome, ".codex-global-state.json"), stateData, 0o600); err != nil {
+		t.Fatalf("write global state: %v", err)
+	}
 
 	agent := &Agent{backend: "desktop", codexHome: codexHome, workDir: root}
 	if !agent.ValidateSessionID(context.Background(), "desktop-current") {
 		t.Fatal("current project's visible Desktop chat should validate")
+	}
+	if !agent.ValidateSessionID(context.Background(), "desktop-sibling") {
+		t.Fatal("same Desktop project's secondary-root chat should validate")
 	}
 	for _, id := range []string{"desktop-other", "exec-current", "missing"} {
 		if agent.ValidateSessionID(context.Background(), id) {

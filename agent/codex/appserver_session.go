@@ -151,6 +151,8 @@ type appServerSession struct {
 	extraEnv       []string
 	codexHome      string
 	promptPreamble string
+	cliBin         string
+	cliExtraArgs   []string
 
 	events chan core.Event
 
@@ -184,6 +186,24 @@ type appServerSession struct {
 	runtimeMu sync.RWMutex
 	usage     *core.UsageReport
 	context   *core.ContextUsage
+	tempMu    sync.Mutex
+	tempPaths []string
+}
+
+type appServerSessionConfig struct {
+	URL           string
+	WorkDir       string
+	Model         string
+	Effort        string
+	Mode          string
+	BaseURL       string
+	ModelProvider string
+	ExtraEnv      []string
+	CodexHome     string
+	SystemPrompt  string
+	AppendPrompt  string
+	Command       string
+	CommandArgs   []string
 }
 
 const (
@@ -191,19 +211,25 @@ const (
 	appServerUsageRefreshTimeout = 1500 * time.Millisecond
 )
 
-func newAppServerSession(ctx context.Context, url, workDir, model, effort, mode, resumeID, baseURL, modelProvider string, extraEnv []string, codexHome string, systemPrompt string, appendPrompt string) (*appServerSession, error) {
+func newAppServerSession(ctx context.Context, cfg appServerSessionConfig, resumeID string) (*appServerSession, error) {
 	sessionCtx, cancel := context.WithCancel(ctx)
+	command := strings.TrimSpace(cfg.Command)
+	if command == "" {
+		command = "codex"
+	}
 	s := &appServerSession{
-		url:              url,
-		workDir:          workDir,
-		model:            model,
-		effort:           effort,
-		mode:             mode,
-		baseURL:          baseURL,
-		modelProvider:    modelProvider,
-		extraEnv:         append([]string(nil), extraEnv...),
-		codexHome:        strings.TrimSpace(codexHome),
-		promptPreamble:   buildCodexPromptPreamble(systemPrompt, appendPrompt),
+		url:              cfg.URL,
+		workDir:          cfg.WorkDir,
+		model:            cfg.Model,
+		effort:           cfg.Effort,
+		mode:             cfg.Mode,
+		baseURL:          cfg.BaseURL,
+		modelProvider:    cfg.ModelProvider,
+		extraEnv:         append([]string(nil), cfg.ExtraEnv...),
+		codexHome:        strings.TrimSpace(cfg.CodexHome),
+		promptPreamble:   buildCodexPromptPreamble(cfg.SystemPrompt, cfg.AppendPrompt),
+		cliBin:           command,
+		cliExtraArgs:     append([]string(nil), cfg.CommandArgs...),
 		events:           make(chan core.Event, 128),
 		ctx:              sessionCtx,
 		cancel:           cancel,
@@ -251,7 +277,10 @@ func (s *appServerSession) connect() error {
 	if baseURL := strings.TrimSpace(s.baseURL); baseURL != "" {
 		args = append(args, "-c", fmt.Sprintf("openai_base_url=%q", baseURL))
 	}
-	cmd := exec.CommandContext(s.ctx, "codex", args...)
+	if len(s.cliExtraArgs) > 0 {
+		args = append(append([]string(nil), s.cliExtraArgs...), args...)
+	}
+	cmd := exec.CommandContext(s.ctx, s.cliBin, args...)
 	cmd.Dir = s.workDir
 	env := append([]string(nil), s.extraEnv...)
 	if s.codexHome != "" {
@@ -358,6 +387,9 @@ func (s *appServerSession) threadRequestParams() map[string]any {
 		"experimentalRawEvents":  false,
 		"persistExtendedHistory": false,
 	}
+	if workDir := s.GetWorkDir(); workDir != "" {
+		params["cwd"] = workDir
+	}
 	if model := s.GetModel(); model != "" {
 		params["model"] = model
 	}
@@ -448,6 +480,12 @@ func (s *appServerSession) Send(prompt string, messageID string, images []core.I
 
 	if len(files) > 0 {
 		filePaths := core.SaveFilesToDisk(s.workDir, messageID, files)
+		for _, path := range filePaths {
+			if err := secureTemporaryPath(path); err != nil {
+				return err
+			}
+			s.recordTemporaryPaths([]string{path})
+		}
 		prompt = core.AppendFileRefs(prompt, filePaths)
 	}
 
@@ -517,8 +555,11 @@ func (s *appServerSession) stageImages(prompt string, images []core.ImageAttachm
 	}
 
 	imgDir := filepath.Join(s.workDir, ".cc-connect", "images")
-	if err := os.MkdirAll(imgDir, 0o755); err != nil {
+	if err := os.MkdirAll(imgDir, 0o700); err != nil {
 		return "", nil, fmt.Errorf("codex app-server: create image dir: %w", err)
+	}
+	if err := os.Chmod(imgDir, 0o700); err != nil {
+		return "", nil, fmt.Errorf("codex app-server: secure image dir: %w", err)
 	}
 
 	imagePaths := make([]string, 0, len(images))
@@ -526,10 +567,11 @@ func (s *appServerSession) stageImages(prompt string, images []core.ImageAttachm
 		ext := codexImageExt(img.MimeType)
 		fname := fmt.Sprintf("img_%d_%d%s", time.Now().UnixMilli(), i, ext)
 		fpath := filepath.Join(imgDir, fname)
-		if err := os.WriteFile(fpath, img.Data, 0o644); err != nil {
+		if err := os.WriteFile(fpath, img.Data, 0o600); err != nil {
 			return "", nil, fmt.Errorf("codex app-server: save image: %w", err)
 		}
 		imagePaths = append(imagePaths, fpath)
+		s.recordTemporaryPaths([]string{fpath})
 	}
 
 	if strings.TrimSpace(prompt) == "" {
@@ -961,11 +1003,25 @@ func (s *appServerSession) Close() error {
 	case <-done:
 	case <-time.After(2 * time.Second):
 	}
+	s.tempMu.Lock()
+	tempPaths := append([]string(nil), s.tempPaths...)
+	s.tempPaths = nil
+	s.tempMu.Unlock()
+	cleanupCodexTemporaryPaths(tempPaths)
 
 	s.closeOnce.Do(func() {
 		close(s.events)
 	})
 	return nil
+}
+
+func (s *appServerSession) recordTemporaryPaths(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	s.tempMu.Lock()
+	s.tempPaths = append(s.tempPaths, paths...)
+	s.tempMu.Unlock()
 }
 
 func (s *appServerSession) readLoop(r io.Reader) {

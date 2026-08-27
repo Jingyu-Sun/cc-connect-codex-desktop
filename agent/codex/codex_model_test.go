@@ -78,14 +78,6 @@ func TestNormalizeBackendDesktopAliases(t *testing.T) {
 	}
 }
 
-func TestBoundChatsUsePullBasedHistoryInsteadOfPermanentObserver(t *testing.T) {
-	for _, backend := range []string{"desktop", "app_server", "exec"} {
-		if (&Agent{backend: backend}).ShouldObserveBoundChat() {
-			t.Fatalf("%s backend must not eagerly observe bound chats", backend)
-		}
-	}
-}
-
 func TestWorkspaceAgentOptions_PreservesStdIOAppServerURL(t *testing.T) {
 	a := &Agent{
 		backend:      "app_server",

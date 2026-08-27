@@ -19,14 +19,13 @@ import (
 
 const (
 	desktopRolloutPollInterval = 250 * time.Millisecond
-	desktopNewThreadTimeout    = 20 * time.Second
 )
 
 type codexDesktopUI interface {
 	OpenThread(ctx context.Context, threadID string) error
-	OpenNew(ctx context.Context, rootPath string) error
-	Submit(ctx context.Context, prompt string, composerKnownEmpty bool) error
 }
+
+type desktopNewThreadFactory func(context.Context) (core.AgentSession, error)
 
 type desktopSession struct {
 	ctx        context.Context
@@ -36,25 +35,31 @@ type desktopSession struct {
 	store      codexDesktopThreadStore
 	ui         codexDesktopUI
 	turnSender codexDesktopTurnSender
+	newThread  desktopNewThreadFactory
 
 	events chan core.Event
 	alive  atomic.Bool
 
-	stateMu     sync.RWMutex
-	threadID    string
-	rolloutPath string
-	watching    bool
+	stateMu      sync.RWMutex
+	threadID     string
+	rolloutPath  string
+	childSession core.AgentSession
 
 	turnMu       sync.Mutex
 	finalText    string
 	finalEmitted bool
 
 	sendMu    sync.Mutex
+	watchMu   sync.Mutex
+	watchStop context.CancelFunc
+	watchDone chan struct{}
+	tempMu    sync.Mutex
+	tempPaths []string
 	closeOnce sync.Once
 	wg        sync.WaitGroup
 }
 
-func newDesktopSession(ctx context.Context, workDir, resumeID, codexHome string) (*desktopSession, error) {
+func newDesktopSession(ctx context.Context, workDir, resumeID, codexHome string, newThread desktopNewThreadFactory) (*desktopSession, error) {
 	ui, err := newCodexDesktopUI()
 	if err != nil {
 		return nil, err
@@ -66,6 +71,7 @@ func newDesktopSession(ctx context.Context, workDir, resumeID, codexHome string)
 		newCodexDesktopThreadStore(codexHome),
 		ui,
 		newCodexDesktopIPCTurnSender(codexHome),
+		newThread,
 	)
 	if err == nil {
 		s.codexHome = codexHome
@@ -73,7 +79,7 @@ func newDesktopSession(ctx context.Context, workDir, resumeID, codexHome string)
 	return s, err
 }
 
-func newDesktopSessionWithDeps(ctx context.Context, workDir, resumeID string, store codexDesktopThreadStore, ui codexDesktopUI, turnSender codexDesktopTurnSender) (*desktopSession, error) {
+func newDesktopSessionWithDeps(ctx context.Context, workDir, resumeID string, store codexDesktopThreadStore, ui codexDesktopUI, turnSender codexDesktopTurnSender, newThread desktopNewThreadFactory) (*desktopSession, error) {
 	sessionCtx, cancel := context.WithCancel(ctx)
 	if turnSender == nil {
 		cancel()
@@ -86,6 +92,7 @@ func newDesktopSessionWithDeps(ctx context.Context, workDir, resumeID string, st
 		store:      store,
 		ui:         ui,
 		turnSender: turnSender,
+		newThread:  newThread,
 		events:     make(chan core.Event, 128),
 	}
 	s.alive.Store(true)
@@ -97,12 +104,11 @@ func newDesktopSessionWithDeps(ctx context.Context, workDir, resumeID string, st
 			cancel()
 			return nil, err
 		}
-		cursor, err := rolloutFileSize(record.RolloutPath)
-		if err != nil {
+		if _, err := rolloutFileSize(record.RolloutPath); err != nil {
 			cancel()
 			return nil, err
 		}
-		s.attach(record, cursor)
+		s.attach(record)
 	}
 	return s, nil
 }
@@ -124,17 +130,28 @@ func (s *desktopSession) Send(prompt, messageID string, images []core.ImageAttac
 
 	threadID := s.CurrentSessionID()
 	if threadID == "" {
-		return s.startNewThread(prompt)
+		return s.startNewThread(prompt, messageID)
 	}
-	if err := s.ui.OpenThread(s.ctx, threadID); err != nil {
-		return fmt.Errorf("open Codex Desktop chat: %w", err)
+
+	s.stateMu.RLock()
+	child := s.childSession
+	rolloutPath := s.rolloutPath
+	s.stateMu.RUnlock()
+	if child != nil {
+		return child.Send(prompt, messageID, nil, nil)
+	}
+
+	cursor, err := rolloutFileSize(rolloutPath)
+	if err != nil {
+		return err
 	}
 	request := codexDesktopTurnRequest{
 		ThreadID:        threadID,
 		Prompt:          prompt,
 		SenderRequestID: strings.TrimSpace(messageID),
 	}
-	if err := s.turnSender.StartTurn(s.ctx, request); err != nil {
+	turnID, err := s.turnSender.StartTurn(s.ctx, request)
+	if err != nil {
 		// A no-handler response proves that no Desktop owner received the turn.
 		// Reopen once to remount the conversation, then retry with the same
 		// senderRequestId so Desktop can deduplicate it if ownership raced.
@@ -144,117 +161,230 @@ func (s *desktopSession) Send(prompt, messageID string, images []core.ImageAttac
 		if openErr := s.ui.OpenThread(s.ctx, threadID); openErr != nil {
 			return fmt.Errorf("remount Codex Desktop chat after IPC owner was not found: %w", openErr)
 		}
-		if retryErr := s.turnSender.StartTurn(s.ctx, request); retryErr != nil {
-			return fmt.Errorf("send through Codex Desktop IPC after remount: %w", retryErr)
+		turnID, err = s.turnSender.StartTurn(s.ctx, request)
+		if err != nil {
+			return fmt.Errorf("send through Codex Desktop IPC after remount: %w", err)
 		}
 	}
+	s.startWatcher(rolloutPath, cursor, turnID)
 	return nil
 }
 
-func (s *desktopSession) startNewThread(prompt string) error {
-	previous, err := s.store.VisibleIDs(s.ctx, s.workDir)
-	if err != nil {
-		return err
-	}
-	if err := s.ui.OpenNew(s.ctx, s.workDir); err != nil {
-		return fmt.Errorf("open new Codex Desktop chat: %w", err)
-	}
-	// OpenNew creates a fresh composer specifically for this remote request. It
-	// is therefore safe for the submitter to replace content staged by an
-	// earlier submit attempt instead of treating that content as a user's draft.
-	if err := s.ui.Submit(s.ctx, prompt, true); err != nil {
-		return fmt.Errorf("send through Codex Desktop: %w", err)
-	}
-
-	deadline := time.NewTimer(desktopNewThreadTimeout)
-	defer deadline.Stop()
-	ticker := time.NewTicker(desktopRolloutPollInterval)
-	defer ticker.Stop()
+func (s *desktopSession) forwardChildEvents(child core.AgentSession) {
+	defer s.wg.Done()
 	for {
-		record, findErr := s.store.FindNew(s.ctx, s.workDir, previous)
-		if findErr == nil {
-			s.attach(record, 0)
-			return nil
-		}
 		select {
 		case <-s.ctx.Done():
-			return s.ctx.Err()
-		case <-deadline.C:
-			return errors.New("Codex Desktop created no new chat after submitting the message")
-		case <-ticker.C:
+			return
+		case event, ok := <-child.Events():
+			if !ok {
+				return
+			}
+			if event.Type == core.EventResult && event.SessionID == "" {
+				event.SessionID = child.CurrentSessionID()
+			}
+			transitioned := event.Type == core.EventResult && event.Done && s.transitionChildToDesktop(child)
+			s.emit(event)
+			if transitioned {
+				return
+			}
 		}
 	}
+}
+
+func (s *desktopSession) transitionChildToDesktop(child core.AgentSession) bool {
+	threadID := strings.TrimSpace(child.CurrentSessionID())
+	if threadID == "" {
+		return false
+	}
+	record, err := s.store.Lookup(s.ctx, threadID)
+	if err != nil || strings.TrimSpace(record.RolloutPath) == "" {
+		return false
+	}
+	s.stateMu.Lock()
+	if s.childSession != child {
+		s.stateMu.Unlock()
+		return false
+	}
+	s.childSession = nil
+	s.threadID = record.ID
+	s.rolloutPath = record.RolloutPath
+	if record.RootPath != "" {
+		s.workDir = record.RootPath
+	}
+	s.stateMu.Unlock()
+	_ = child.Close()
+	return true
+}
+
+func (s *desktopSession) startNewThread(prompt, messageID string) error {
+	if s.newThread == nil {
+		return errors.New("Codex App Server new-chat factory is unavailable")
+	}
+	child, err := s.newThread(s.ctx)
+	if err != nil {
+		return fmt.Errorf("create Codex chat through App Server: %w", err)
+	}
+	threadID := strings.TrimSpace(child.CurrentSessionID())
+	if threadID == "" {
+		_ = child.Close()
+		return errors.New("Codex App Server created a chat without an ID")
+	}
+
+	s.stateMu.Lock()
+	s.threadID = threadID
+	s.childSession = child
+	if runtime, ok := child.(interface{ GetWorkDir() string }); ok {
+		if childDir := strings.TrimSpace(runtime.GetWorkDir()); childDir != "" {
+			s.workDir = childDir
+		}
+	}
+	s.stateMu.Unlock()
+
+	s.wg.Add(1)
+	go s.forwardChildEvents(child)
+	if err := child.Send(prompt, messageID, nil, nil); err != nil {
+		_ = child.Close()
+		s.stateMu.Lock()
+		if s.childSession == child {
+			s.childSession = nil
+			s.threadID = ""
+		}
+		s.stateMu.Unlock()
+		return fmt.Errorf("send first Codex App Server turn: %w", err)
+	}
+	return nil
 }
 
 func (s *desktopSession) stageAttachments(prompt, messageID string, images []core.ImageAttachment, files []core.FileAttachment) (string, error) {
 	var paths []string
 	if len(files) > 0 {
-		paths = append(paths, core.SaveFilesToDisk(s.workDir, messageID, files)...)
+		filePaths := core.SaveFilesToDisk(s.workDir, messageID, files)
+		for _, path := range filePaths {
+			if err := secureTemporaryPath(path); err != nil {
+				return "", err
+			}
+		}
+		paths = append(paths, filePaths...)
+		s.recordTemporaryPaths(filePaths)
 	}
 	if len(images) > 0 {
 		imageDir := filepath.Join(s.workDir, ".cc-connect", "images")
-		if err := os.MkdirAll(imageDir, 0o755); err != nil {
+		if err := os.MkdirAll(imageDir, 0o700); err != nil {
 			return "", fmt.Errorf("create Codex Desktop image directory: %w", err)
+		}
+		if err := os.Chmod(imageDir, 0o700); err != nil {
+			return "", fmt.Errorf("secure Codex Desktop image directory: %w", err)
 		}
 		for i, image := range images {
 			name := fmt.Sprintf("desktop_%d_%d%s", time.Now().UnixMilli(), i, codexImageExt(image.MimeType))
 			path := filepath.Join(imageDir, name)
-			if err := os.WriteFile(path, image.Data, 0o644); err != nil {
+			if err := os.WriteFile(path, image.Data, 0o600); err != nil {
 				return "", fmt.Errorf("save Codex Desktop image: %w", err)
 			}
 			paths = append(paths, path)
+			s.recordTemporaryPaths([]string{path})
 		}
 	}
 	return core.AppendFileRefs(prompt, paths), nil
 }
 
-func (s *desktopSession) attach(record codexDesktopThread, cursor int64) {
+func (s *desktopSession) recordTemporaryPaths(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	s.tempMu.Lock()
+	s.tempPaths = append(s.tempPaths, paths...)
+	s.tempMu.Unlock()
+}
+
+func secureTemporaryPath(path string) error {
+	if err := os.Chmod(path, 0o600); err != nil {
+		return fmt.Errorf("secure Codex temporary attachment %s: %w", path, err)
+	}
+	if err := os.Chmod(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("secure Codex temporary attachment directory %s: %w", filepath.Dir(path), err)
+	}
+	return nil
+}
+
+func (s *desktopSession) attach(record codexDesktopThread) {
 	s.stateMu.Lock()
 	s.threadID = record.ID
 	s.rolloutPath = record.RolloutPath
 	if record.RootPath != "" {
 		s.workDir = record.RootPath
 	}
-	if s.watching {
-		s.stateMu.Unlock()
-		return
-	}
-	s.watching = true
 	s.stateMu.Unlock()
-
-	s.wg.Add(1)
-	go s.watchRollout(record.RolloutPath, cursor)
 }
 
-func (s *desktopSession) watchRollout(path string, cursor int64) {
+func (s *desktopSession) startWatcher(path string, cursor int64, turnID string) {
+	s.stopWatcher()
+	watchCtx, cancel := context.WithCancel(s.ctx)
+	done := make(chan struct{})
+	s.watchMu.Lock()
+	s.watchStop = cancel
+	s.watchDone = done
+	s.watchMu.Unlock()
+	s.wg.Add(1)
+	go s.watchRollout(watchCtx, done, path, cursor, turnID)
+}
+
+func (s *desktopSession) stopWatcher() {
+	s.watchMu.Lock()
+	cancel := s.watchStop
+	done := s.watchDone
+	s.watchStop = nil
+	s.watchDone = nil
+	s.watchMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+}
+
+func (s *desktopSession) watchRollout(ctx context.Context, done chan struct{}, path string, cursor int64, turnID string) {
 	defer s.wg.Done()
+	defer close(done)
 	ticker := time.NewTicker(desktopRolloutPollInterval)
 	defer ticker.Stop()
+	active := false
 	for {
 		var err error
-		cursor, err = s.readRollout(path, cursor)
+		var completed bool
+		cursor, completed, err = s.readRolloutTurn(path, cursor, turnID, &active)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			s.emit(core.Event{Type: core.EventError, Error: err})
 		}
+		if completed {
+			return
+		}
 		select {
-		case <-s.ctx.Done():
+		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
 	}
 }
 
-func (s *desktopSession) readRollout(path string, cursor int64) (int64, error) {
+func (s *desktopSession) readRollout(path string, cursor int64) (int64, bool, error) {
+	active := true
+	return s.readRolloutTurn(path, cursor, "", &active)
+}
+
+func (s *desktopSession) readRolloutTurn(path string, cursor int64, expectedTurnID string, active *bool) (int64, bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return cursor, err
+		return cursor, false, err
 	}
 	defer f.Close()
 	if info, statErr := f.Stat(); statErr == nil && info.Size() < cursor {
 		cursor = 0
 	}
 	if _, err := f.Seek(cursor, io.SeekStart); err != nil {
-		return cursor, fmt.Errorf("seek Codex Desktop conversation log: %w", err)
+		return cursor, false, fmt.Errorf("seek Codex Desktop conversation log: %w", err)
 	}
 	reader := bufio.NewReaderSize(f, 64*1024)
 	for {
@@ -262,20 +392,46 @@ func (s *desktopSession) readRollout(path string, cursor int64) (int64, error) {
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) > 0 && line[len(line)-1] == '\n' {
 			cursor += int64(len(line))
-			s.handleRolloutLine(line)
+			if s.handleRolloutLineForTurn(line, expectedTurnID, active) {
+				return cursor, true, nil
+			}
 		} else {
 			cursor = lineStart
 		}
 		if readErr != nil {
 			if errors.Is(readErr, io.EOF) {
-				return cursor, nil
+				return cursor, false, nil
 			}
-			return cursor, fmt.Errorf("read Codex Desktop conversation log: %w", readErr)
+			return cursor, false, fmt.Errorf("read Codex Desktop conversation log: %w", readErr)
 		}
 	}
 }
 
-func (s *desktopSession) handleRolloutLine(line []byte) {
+func (s *desktopSession) handleRolloutLineForTurn(line []byte, expectedTurnID string, active *bool) bool {
+	if expectedTurnID == "" {
+		return s.handleRolloutLine(line)
+	}
+	var entry struct {
+		Type    string `json:"type"`
+		Payload struct {
+			Type   string `json:"type"`
+			TurnID string `json:"turn_id"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(line, &entry) != nil || entry.Type != "event_msg" {
+		return false
+	}
+	lineTurnID := strings.TrimSpace(entry.Payload.TurnID)
+	if entry.Payload.Type == "task_started" {
+		*active = lineTurnID == expectedTurnID
+	}
+	if !*active || (lineTurnID != "" && lineTurnID != expectedTurnID) {
+		return false
+	}
+	return s.handleRolloutLine(line)
+}
+
+func (s *desktopSession) handleRolloutLine(line []byte) bool {
 	var entry struct {
 		Type    string `json:"type"`
 		Payload struct {
@@ -287,7 +443,7 @@ func (s *desktopSession) handleRolloutLine(line []byte) {
 		} `json:"payload"`
 	}
 	if err := json.Unmarshal(line, &entry); err != nil || entry.Type != "event_msg" {
-		return
+		return false
 	}
 	switch entry.Payload.Type {
 	case "task_started":
@@ -298,11 +454,11 @@ func (s *desktopSession) handleRolloutLine(line []byte) {
 	case "agent_message":
 		message := strings.TrimSpace(entry.Payload.Message)
 		if message == "" {
-			return
+			return false
 		}
 		if entry.Payload.Phase == "commentary" {
 			s.emit(core.Event{Type: core.EventThinking, Content: message})
-			return
+			return false
 		}
 		s.turnMu.Lock()
 		s.finalText = message
@@ -321,16 +477,25 @@ func (s *desktopSession) handleRolloutLine(line []byte) {
 		}
 		s.turnMu.Unlock()
 		s.emit(core.Event{Type: core.EventResult, SessionID: s.CurrentSessionID(), Done: true})
+		return true
 	case "turn_aborted":
 		reason := strings.TrimSpace(entry.Payload.Reason)
 		if reason == "" {
 			reason = "Codex Desktop turn was aborted"
 		}
 		s.emit(core.Event{Type: core.EventError, Error: errors.New(reason)})
+		return true
 	}
+	return false
 }
 
-func (s *desktopSession) RespondPermission(string, core.PermissionResult) error {
+func (s *desktopSession) RespondPermission(requestID string, result core.PermissionResult) error {
+	s.stateMu.RLock()
+	child := s.childSession
+	s.stateMu.RUnlock()
+	if child != nil {
+		return child.RespondPermission(requestID, result)
+	}
 	return fmt.Errorf("Codex Desktop permission prompts must be handled in the Desktop app: %w", core.ErrNotSupported)
 }
 
@@ -354,10 +519,42 @@ func (s *desktopSession) Close() error {
 	s.closeOnce.Do(func() {
 		s.alive.Store(false)
 		s.cancel()
+		s.stopWatcher()
+		s.stateMu.RLock()
+		child := s.childSession
+		s.stateMu.RUnlock()
+		if child != nil {
+			_ = child.Close()
+		}
 		s.wg.Wait()
+		s.cleanupTemporaryPaths()
 		close(s.events)
 	})
 	return nil
+}
+
+func (s *desktopSession) cleanupTemporaryPaths() {
+	s.tempMu.Lock()
+	paths := append([]string(nil), s.tempPaths...)
+	s.tempPaths = nil
+	s.tempMu.Unlock()
+	cleanupCodexTemporaryPaths(paths)
+}
+
+func cleanupCodexTemporaryPaths(paths []string) {
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		// Remove only empty directories that were part of cc-connect's
+		// attachment staging hierarchy. Never recurse into user directories.
+		dir := filepath.Dir(path)
+		_ = os.Remove(dir)
+		parent := filepath.Dir(dir)
+		if filepath.Base(parent) == ".cc-connect" || filepath.Base(dir) == "images" {
+			_ = os.Remove(parent)
+		}
+	}
 }
 
 func (s *desktopSession) emit(event core.Event) {

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -14,10 +15,20 @@ const (
 	desktopControlPageSize     = 10
 	desktopChatHistoryPageSize = 6
 	chatCardMessageMaxLength   = 4000
+	chatCardTurnStateMax       = 256
+	chatCardTurnStateTTL       = 2 * time.Hour
+	chatHistoryPageStateMax    = 256
+	chatHistoryPageStateTTL    = 24 * time.Hour
 )
+
+type chatHistoryPageState struct {
+	page       int
+	lastAccess time.Time
+}
 
 type chatCardTurnState struct {
 	token         uint64
+	requestID     string
 	userContent   string
 	firstResponse string
 	submittedAt   time.Time
@@ -35,6 +46,7 @@ func (e *Engine) prepareChatCardTurn(p Platform, msg *Message) {
 	token := e.chatCardTurnSeq.Add(1)
 	state := chatCardTurnState{
 		token:       token,
+		requestID:   strings.TrimSpace(msg.MessageID),
 		userContent: strings.TrimSpace(msg.Content),
 		submittedAt: time.Now(),
 		waiting:     true,
@@ -43,6 +55,7 @@ func (e *Engine) prepareChatCardTurn(p Platform, msg *Message) {
 	if e.chatCardTurns == nil {
 		e.chatCardTurns = make(map[string]chatCardTurnState)
 	}
+	pruneChatCardTurns(e.chatCardTurns, msg.SessionKey, state.submittedAt)
 	e.chatCardTurns[msg.SessionKey] = state
 	e.chatCardTurnsMu.Unlock()
 
@@ -85,6 +98,7 @@ func (e *Engine) recordChatCardFirstResponse(sessionKey string, token uint64, co
 func (e *Engine) chatCardTurn(sessionKey string) (chatCardTurnState, bool) {
 	e.chatCardTurnsMu.Lock()
 	defer e.chatCardTurnsMu.Unlock()
+	pruneChatCardTurns(e.chatCardTurns, sessionKey, time.Now())
 	state, ok := e.chatCardTurns[sessionKey]
 	return state, ok
 }
@@ -95,98 +109,42 @@ func (e *Engine) clearChatCardTurn(sessionKey string) {
 	delete(e.chatCardTurns, sessionKey)
 }
 
-// restoreBoundChatObservers reattaches first-party chat watchers after a
-// daemon restart or messaging-platform reconnect. Only active sessions whose
-// persisted workspace binding still matches are restored, so stale sessions
-// cannot leak replies into a different project or platform.
-func (e *Engine) restoreBoundChatObservers(p Platform) {
-	if p == nil || !e.multiWorkspace || e.workspaceBindings == nil || e.ctx.Err() != nil {
-		return
-	}
-	rootObserver, ok := e.agent.(BoundChatObserver)
-	if !ok || !rootObserver.ShouldObserveBoundChat() {
-		return
-	}
-	reconstructor, ok := p.(ReplyContextReconstructor)
-	if !ok {
-		slog.Warn("bound chat observer restore skipped: platform cannot reconstruct replies",
-			"project", e.name, "platform", p.Name())
-		return
-	}
-
-	workspaces := make(map[string]struct{})
-	for _, projectKey := range []string{"project:" + e.name, sharedWorkspaceBindingsKey} {
-		for _, binding := range e.workspaceBindings.ListByProject(projectKey) {
-			if binding == nil {
-				continue
-			}
-			workspace := normalizeWorkspacePath(binding.Workspace)
-			if workspace != "" {
-				workspaces[workspace] = struct{}{}
-			}
-		}
-	}
-
-	restored := 0
-	for workspace := range workspaces {
-		agent, sessions, err := e.getOrCreateWorkspaceAgent(workspace)
-		if err != nil {
-			slog.Warn("bound chat observer restore failed to open workspace",
-				"project", e.name, "platform", p.Name(), "workspace", workspace, "error", err)
+func pruneChatCardTurns(states map[string]chatCardTurnState, keepKey string, now time.Time) {
+	for key, state := range states {
+		if key == keepKey {
 			continue
 		}
-		observer, ok := agent.(BoundChatObserver)
-		if !ok || !observer.ShouldObserveBoundChat() {
-			continue
+		lastAccess := state.respondedAt
+		if lastAccess.Before(state.submittedAt) {
+			lastAccess = state.submittedAt
 		}
-
-		idToSessionKey, activeIDs := sessions.SessionKeyMap()
-		for internalID := range activeIDs {
-			session := sessions.FindByID(internalID)
-			sessionKey := idToSessionKey[internalID]
-			if session == nil || sessionKey == "" || extractPlatformName(sessionKey) != p.Name() {
-				continue
-			}
-			binding, _, usable := e.lookupEffectiveWorkspaceBinding(extractWorkspaceChannelKey(sessionKey))
-			if binding == nil || !usable || normalizeWorkspacePath(binding.Workspace) != workspace {
-				continue
-			}
-			agentSessionID := session.GetAgentSessionID()
-			if agentSessionID == "" {
-				continue
-			}
-			if validator, ok := agent.(SessionIDValidator); ok && !validator.ValidateSessionID(e.ctx, agentSessionID) {
-				slog.Info("bound chat observer restore skipped invalid chat",
-					"project", e.name, "platform", p.Name(), "chat_id", agentSessionID)
-				continue
-			}
-			replyCtx, err := reconstructor.ReconstructReplyCtx(sessionKey)
-			if err != nil {
-				slog.Warn("bound chat observer restore failed to reconstruct reply context",
-					"project", e.name, "platform", p.Name(), "session", sessionKey, "error", err)
-				continue
-			}
-
-			interactiveKey := workspace + ":" + sessionKey
-			var agentOverride Agent
-			if agent != e.agent {
-				agentOverride = agent
-			}
-			state := e.getOrCreateInteractiveStateWith(interactiveKey, p, replyCtx, session, sessions, agentOverride, sessionKey)
-			if state.agentSession == nil {
-				continue
-			}
-			state.mu.Lock()
-			state.platform = p
-			state.replyCtx = replyCtx
-			state.workspaceDir = workspace
-			state.mu.Unlock()
-			e.startUnsolicitedReader(state, session, sessions, interactiveKey, workspace)
-			restored++
+		if !lastAccess.IsZero() && now.Sub(lastAccess) > chatCardTurnStateTTL {
+			delete(states, key)
 		}
 	}
-	if restored > 0 {
-		slog.Info("bound chat observers restored", "project", e.name, "platform", p.Name(), "count", restored)
+	limit := chatCardTurnStateMax
+	if _, exists := states[keepKey]; !exists {
+		limit--
+	}
+	for len(states) > limit {
+		oldestKey := ""
+		var oldest time.Time
+		for key, state := range states {
+			if key == keepKey {
+				continue
+			}
+			lastAccess := state.respondedAt
+			if lastAccess.Before(state.submittedAt) {
+				lastAccess = state.submittedAt
+			}
+			if oldestKey == "" || lastAccess.Before(oldest) {
+				oldestKey, oldest = key, lastAccess
+			}
+		}
+		if oldestKey == "" {
+			return
+		}
+		delete(states, oldestKey)
 	}
 }
 
@@ -275,7 +233,7 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 		return
 	}
 
-	agent, sessions, interactiveKey, err := e.commandContext(p, msg)
+	agent, sessions, _, err := e.commandContext(p, msg)
 	if err != nil {
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
 		return
@@ -306,7 +264,7 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 			e.replyWithCard(p, msg.ReplyCtx, card)
 			return
 		}
-		chats, err := provider.ListProjectChats(e.ctx, project.RootPath)
+		chats, err := listAgentProjectChats(e.ctx, provider, project)
 		if err != nil {
 			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
 			return
@@ -317,7 +275,7 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgChatBindUsage))
 			return
 		}
-		chats, err := provider.ListProjectChats(e.ctx, project.RootPath)
+		chats, err := listAgentProjectChats(e.ctx, provider, project)
 		if err != nil {
 			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
 			return
@@ -330,24 +288,7 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 		}
 		e.cleanupInteractiveState(e.interactiveKeyForSessionKey(msg.SessionKey))
 		e.clearChatHistoryPage(msg.SessionKey)
-		session := sessions.SwitchToAgentSession(msg.SessionKey, chat.ID, agent.Name(), chat.Title)
-		if observer, ok := agent.(BoundChatObserver); ok && observer.ShouldObserveBoundChat() {
-			var agentOverride Agent
-			if agent != e.agent {
-				agentOverride = agent
-			}
-			state := e.getOrCreateInteractiveStateWith(interactiveKey, p, msg.ReplyCtx, session, sessions, agentOverride, msg.SessionKey)
-			if state.agentSession == nil {
-				e.reply(p, msg.ReplyCtx, e.i18n.T(MsgFailedToStartAgentSession))
-				return
-			}
-			state.mu.Lock()
-			state.platform = p
-			state.replyCtx = msg.ReplyCtx
-			state.workspaceDir = project.RootPath
-			state.mu.Unlock()
-			e.startUnsolicitedReader(state, session, sessions, interactiveKey, project.RootPath)
-		}
+		sessions.SwitchToAgentSession(msg.SessionKey, chat.ID, agent.Name(), chat.Title)
 		if msg.FromCardAction && msg.RefreshesSourceCard {
 			return
 		}
@@ -365,7 +306,9 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 		e.cleanupInteractiveState(e.interactiveKeyForSessionKey(msg.SessionKey))
 		e.clearChatHistoryPage(msg.SessionKey)
 		name := strings.TrimSpace(strings.Join(args[1:], " "))
-		sessions.NewSession(msg.SessionKey, name)
+		pending := sessions.NewSession(msg.SessionKey, name)
+		pending.MarkPendingProjectChat()
+		sessions.Save()
 		if msg.FromCardAction && msg.RefreshesSourceCard {
 			return
 		}
@@ -398,7 +341,7 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 			e.replyWithCard(p, msg.ReplyCtx, card)
 			return
 		}
-		chats, err := provider.ListProjectChats(e.ctx, project.RootPath)
+		chats, err := listAgentProjectChats(e.ctx, provider, project)
 		if err != nil {
 			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
 			return
@@ -472,7 +415,7 @@ func (e *Engine) selectProject(p Platform, msg *Message, project AgentProjectInf
 			channelName, _ = resolver.ResolveChannelName(effectiveChannelID(msg))
 		}
 	}
-	e.workspaceBindings.Bind("project:"+e.name, channelKey, channelName, root)
+	e.workspaceBindings.BindAgentProject("project:"+e.name, channelKey, channelName, root, project.ID)
 	return nil
 }
 
@@ -498,6 +441,13 @@ func (e *Engine) currentAgentProject(channelKey string, provider ProjectChatProv
 	root := normalizeWorkspacePath(binding.Workspace)
 	projects, err := provider.ListProjects(e.ctx)
 	if err == nil {
+		if projectID := strings.TrimSpace(binding.AgentProjectID); projectID != "" {
+			for _, project := range projects {
+				if project.ID == projectID {
+					return project, true
+				}
+			}
+		}
 		for _, project := range projects {
 			if normalizeWorkspacePath(project.RootPath) == root {
 				return project, true
@@ -511,18 +461,25 @@ func (e *Engine) currentAgentProject(channelKey string, provider ProjectChatProv
 	}, true
 }
 
+func listAgentProjectChats(ctx context.Context, provider ProjectChatProvider, project AgentProjectInfo) ([]AgentChatInfo, error) {
+	if exact, ok := provider.(ProjectChatByProjectProvider); ok {
+		return exact.ListProjectChatsForProject(ctx, project)
+	}
+	return provider.ListProjectChats(ctx, project.RootPath)
+}
+
 func (e *Engine) renderProjectListText(sessionKey string, projects []AgentProjectInfo, page int) string {
 	if len(projects) == 0 {
 		return e.i18n.T(MsgProjectEmpty)
 	}
 	page, start, end, totalPages := pageWindow(len(projects), page)
-	selectedRoot := e.selectedProjectRoot(sessionKey)
+	selectedID, selectedRoot := e.selectedProjectIdentity(sessionKey)
 	var sb strings.Builder
 	sb.WriteString(e.i18n.Tf(MsgProjectListTitle, len(projects), page, totalPages))
 	for i := start; i < end; i++ {
 		project := projects[i]
 		marker := "◻"
-		if normalizeWorkspacePath(project.RootPath) == selectedRoot {
+		if (selectedID != "" && project.ID == selectedID) || (selectedID == "" && normalizeWorkspacePath(project.RootPath) == selectedRoot) {
 			marker = "▶"
 		}
 		sb.WriteString(e.i18n.Tf(MsgProjectListItem, marker, i+1, project.Name, project.ChatCount,
@@ -573,12 +530,12 @@ func (e *Engine) renderProjectListCard(sessionKey string, page int) (*Card, erro
 			Markdown(e.i18n.T(MsgProjectEmpty)).Buttons(e.projectListBackButton()).Build(), nil
 	}
 	page, start, end, totalPages := pageWindow(len(projects), page)
-	selectedRoot := e.selectedProjectRoot(sessionKey)
+	selectedID, selectedRoot := e.selectedProjectIdentity(sessionKey)
 	cb := NewCard().Title(e.i18n.Tf(MsgProjectCardTitleCount, len(projects)), "turquoise")
 	for i := start; i < end; i++ {
 		project := projects[i]
 		marker, buttonType := "◻", "default"
-		if normalizeWorkspacePath(project.RootPath) == selectedRoot {
+		if (selectedID != "" && project.ID == selectedID) || (selectedID == "" && normalizeWorkspacePath(project.RootPath) == selectedRoot) {
 			marker, buttonType = "▶", "primary"
 		}
 		cb.ListItemBtnExtra(
@@ -613,7 +570,7 @@ func (e *Engine) renderChatListCard(sessionKey string, page int) (*Card, error) 
 		return NewCard().Title(e.i18n.T(MsgChatCardTitle), "turquoise").
 			Markdown(e.i18n.T(MsgProjectNotSupported)).Buttons(e.chatListBackButton(sessionKey)).Build(), nil
 	}
-	chats, err := workspaceProvider.ListProjectChats(e.ctx, project.RootPath)
+	chats, err := listAgentProjectChats(e.ctx, workspaceProvider, project)
 	if err != nil {
 		return nil, err
 	}
@@ -683,7 +640,7 @@ func (e *Engine) chatListBackButton(sessionKey string) CardButton {
 }
 
 func (e *Engine) selectedProjectListPage(sessionKey string) int {
-	selectedRoot := e.selectedProjectRoot(sessionKey)
+	selectedID, selectedRoot := e.selectedProjectIdentity(sessionKey)
 	if selectedRoot == "" {
 		return 1
 	}
@@ -696,7 +653,7 @@ func (e *Engine) selectedProjectListPage(sessionKey string) int {
 		return 1
 	}
 	for i, project := range projects {
-		if normalizeWorkspacePath(project.RootPath) == selectedRoot {
+		if (selectedID != "" && project.ID == selectedID) || (selectedID == "" && normalizeWorkspacePath(project.RootPath) == selectedRoot) {
 			return i/desktopControlPageSize + 1
 		}
 	}
@@ -742,12 +699,15 @@ func (e *Engine) renderChatHistoryCard(sessionKey string, requestedPage int, ref
 	turn, hasTurn := e.chatCardTurn(sessionKey)
 	isLatestPage := page.TotalPages == 0 || page.Page == page.TotalPages
 	if hasTurn && isLatestPage {
-		if turn.userContent != "" && !chatHistoryContains(entries, "user", turn.userContent) {
-			entries = append(entries, HistoryEntry{Role: "user", Content: turn.userContent, Timestamp: turn.submittedAt})
+		userIndex := chatHistorySubmittedUserIndex(entries, turn)
+		if turn.userContent != "" && userIndex < 0 {
+			entries = append(entries, HistoryEntry{
+				Role: "user", Content: turn.userContent, Timestamp: turn.submittedAt, SourceID: turn.requestID,
+			})
+			userIndex = len(entries) - 1
 		}
 		if turn.firstResponse != "" &&
-			!chatHistoryContains(entries, "assistant", turn.firstResponse) &&
-			!chatHistoryHasAssistantAfterUser(entries, turn.userContent) {
+			!chatHistoryHasAssistantForUser(entries, userIndex) {
 			entries = append(entries, HistoryEntry{Role: "assistant", Content: turn.firstResponse, Timestamp: turn.respondedAt})
 		}
 	}
@@ -822,15 +782,24 @@ func (e *Engine) rememberChatHistoryPage(sessionKey string, page int) {
 	e.chatHistoryPagesMu.Lock()
 	defer e.chatHistoryPagesMu.Unlock()
 	if e.chatHistoryPages == nil {
-		e.chatHistoryPages = make(map[string]int)
+		e.chatHistoryPages = make(map[string]chatHistoryPageState)
 	}
-	e.chatHistoryPages[sessionKey] = page
+	now := time.Now()
+	pruneChatHistoryPages(e.chatHistoryPages, sessionKey, now)
+	e.chatHistoryPages[sessionKey] = chatHistoryPageState{page: page, lastAccess: now}
 }
 
 func (e *Engine) lastChatHistoryPage(sessionKey string) int {
 	e.chatHistoryPagesMu.Lock()
 	defer e.chatHistoryPagesMu.Unlock()
-	return e.chatHistoryPages[sessionKey]
+	now := time.Now()
+	pruneChatHistoryPages(e.chatHistoryPages, sessionKey, now)
+	state, ok := e.chatHistoryPages[sessionKey]
+	if ok {
+		state.lastAccess = now
+		e.chatHistoryPages[sessionKey] = state
+	}
+	return state.page
 }
 
 func (e *Engine) clearChatHistoryPage(sessionKey string) {
@@ -840,41 +809,75 @@ func (e *Engine) clearChatHistoryPage(sessionKey string) {
 	e.clearChatCardTurn(sessionKey)
 }
 
-func chatHistoryContains(entries []HistoryEntry, role, content string) bool {
-	want := strings.TrimSpace(content)
-	if want == "" {
-		return true
-	}
-	for _, entry := range entries {
-		if entry.Role == role && strings.TrimSpace(entry.Content) == want {
-			return true
+func pruneChatHistoryPages(states map[string]chatHistoryPageState, keepKey string, now time.Time) {
+	for key, state := range states {
+		if key != keepKey && !state.lastAccess.IsZero() && now.Sub(state.lastAccess) > chatHistoryPageStateTTL {
+			delete(states, key)
 		}
 	}
-	return false
+	limit := chatHistoryPageStateMax
+	if _, exists := states[keepKey]; !exists {
+		limit--
+	}
+	for len(states) > limit {
+		oldestKey := ""
+		var oldest time.Time
+		for key, state := range states {
+			if key == keepKey {
+				continue
+			}
+			if oldestKey == "" || state.lastAccess.Before(oldest) {
+				oldestKey, oldest = key, state.lastAccess
+			}
+		}
+		if oldestKey == "" {
+			return
+		}
+		delete(states, oldestKey)
+	}
 }
 
-// chatHistoryHasAssistantAfterUser reports whether the persisted history has
-// already recorded a response for the optimistic chat-card turn. The content
-// delivered to a platform may differ from the rollout text after references
-// are rendered, so exact assistant-text comparison alone cannot deduplicate it.
-func chatHistoryHasAssistantAfterUser(entries []HistoryEntry, userContent string) bool {
-	want := strings.TrimSpace(userContent)
+func chatHistorySubmittedUserIndex(entries []HistoryEntry, turn chatCardTurnState) int {
+	if turn.requestID != "" {
+		for i := len(entries) - 1; i >= 0; i-- {
+			if entries[i].Role == "user" && entries[i].SourceID == turn.requestID {
+				return i
+			}
+		}
+	}
+	want := strings.TrimSpace(turn.userContent)
 	if want == "" {
+		return -1
+	}
+	// Rollout timestamps and the Feishu callback clock may differ slightly.
+	// Requiring temporal proximity prevents an older identical prompt such as
+	// “继续” from hiding the newly submitted turn.
+	oldest := turn.submittedAt.Add(-5 * time.Second)
+	for i := len(entries) - 1; i >= 0; i-- {
+		entry := entries[i]
+		if entry.Role == "user" && strings.TrimSpace(entry.Content) == want &&
+			(!entry.Timestamp.IsZero() && !entry.Timestamp.Before(oldest)) {
+			return i
+		}
+	}
+	return -1
+}
+
+func chatHistoryHasAssistantForUser(entries []HistoryEntry, userIndex int) bool {
+	if userIndex < 0 || userIndex >= len(entries) {
 		return false
 	}
-	for i := len(entries) - 1; i >= 0; i-- {
-		if entries[i].Role != "user" || strings.TrimSpace(entries[i].Content) != want {
+	turnID := strings.TrimSpace(entries[userIndex].TurnID)
+	for _, entry := range entries[userIndex+1:] {
+		if entry.Role == "user" {
+			return false
+		}
+		if entry.Role != "assistant" || strings.TrimSpace(entry.Content) == "" {
 			continue
 		}
-		for _, entry := range entries[i+1:] {
-			if entry.Role == "user" {
-				return false
-			}
-			if entry.Role == "assistant" && strings.TrimSpace(entry.Content) != "" {
-				return true
-			}
+		if turnID == "" || entry.TurnID == "" || entry.TurnID == turnID {
+			return true
 		}
-		return false
 	}
 	return false
 }
@@ -891,16 +894,16 @@ func controlPaginationButtons(e *Engine, command string, page, totalPages int) [
 	return []CardButton{prev, DisabledBtn(fmt.Sprintf("%d/%d", page, totalPages)), next}
 }
 
-func (e *Engine) selectedProjectRoot(sessionKey string) string {
+func (e *Engine) selectedProjectIdentity(sessionKey string) (string, string) {
 	channelKey := extractWorkspaceChannelKey(sessionKey)
 	if channelKey == "" {
-		return ""
+		return "", ""
 	}
 	binding, _, usable := e.lookupEffectiveWorkspaceBinding(channelKey)
 	if binding == nil || !usable {
-		return ""
+		return "", ""
 	}
-	return normalizeWorkspacePath(binding.Workspace)
+	return strings.TrimSpace(binding.AgentProjectID), normalizeWorkspacePath(binding.Workspace)
 }
 
 func matchAgentProject(projects []AgentProjectInfo, query string) *AgentProjectInfo {

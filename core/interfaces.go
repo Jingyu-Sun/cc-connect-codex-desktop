@@ -348,6 +348,13 @@ type AsyncRecoverablePlatform interface {
 	SetLifecycleHandler(h PlatformLifecycleHandler)
 }
 
+// PlatformLanguageSetter lets a platform localize user-visible UI that is
+// produced before an action reaches the Engine (for example, native card
+// validation toasts). Implementations should treat SetLanguage as concurrent.
+type PlatformLanguageSetter interface {
+	SetLanguage(Language)
+}
+
 // MessageHandler is called by platforms when a new message arrives.
 type MessageHandler func(p Platform, msg *Message)
 
@@ -371,6 +378,13 @@ type ProjectChatProvider interface {
 	ListProjectChats(ctx context.Context, rootPath string) ([]AgentChatInfo, error)
 }
 
+// ProjectChatByProjectProvider preserves a backend-owned project identity and
+// all of its roots. Core prefers it when available so projects sharing the
+// same cwd are not conflated.
+type ProjectChatByProjectProvider interface {
+	ListProjectChatsForProject(ctx context.Context, project AgentProjectInfo) ([]AgentChatInfo, error)
+}
+
 // ProjectChatHistoryProvider is an optional capability for browsing the
 // first-party transcript of a bound project chat. Page numbers are oldest
 // first; page <= 0 selects the latest page. When refresh is true, providers
@@ -379,14 +393,6 @@ type ProjectChatProvider interface {
 // refresh controls without requiring a persistent observer connection.
 type ProjectChatHistoryProvider interface {
 	GetProjectChatHistoryPage(ctx context.Context, chatID string, page, pageSize int, refresh bool) (AgentChatHistoryPage, error)
-}
-
-// BoundChatObserver is an optional capability for agents that can receive
-// first-party UI activity after a chat is bound, even before the messaging
-// user sends another message. Core eagerly starts an unsolicited-event reader
-// only for agents that opt in.
-type BoundChatObserver interface {
-	ShouldObserveBoundChat() bool
 }
 
 // AgentSession represents a running interactive agent session with a persistent process.

@@ -36,6 +36,18 @@ func TestWorkspaceBindingManager_SaveLoad(t *testing.T) {
 	}
 }
 
+func TestWorkspaceBindingManager_PersistsAgentProjectIdentity(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "bindings.json")
+	mgr := NewWorkspaceBindingManager(storePath)
+	mgr.BindAgentProject("project:codex", "feishu:chat", "chat", "/workspace/shared", "desktop-project-b")
+
+	reloaded := NewWorkspaceBindingManager(storePath)
+	binding := reloaded.Lookup("project:codex", "feishu:chat")
+	if binding == nil || binding.AgentProjectID != "desktop-project-b" {
+		t.Fatalf("reloaded binding = %+v", binding)
+	}
+}
+
 func TestWorkspaceBindingManager_Unbind(t *testing.T) {
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "bindings.json")

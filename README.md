@@ -28,7 +28,7 @@
 | `/project current` | 查看当前选择的项目 |
 | `/chat list [页码]` | 列出当前项目的全部对话，每页 10 条，最新优先 |
 | `/chat bind <序号\|对话ID\|标题>` | 绑定已有对话 |
-| `/chat new [标题]` | 准备创建新对话；下一条普通消息会创建并进入该对话 |
+| `/chat new [标题]` | 准备创建新对话；下一条消息会通过 Codex App Server 创建并进入该对话 |
 | `/chat current` | 显示已绑定对话当前页的已读取记录，不重新读取日志 |
 | `/chat history [页码\|latest]` | 浏览已绑定对话中已经读取的记录；不指定页码时显示最新页 |
 | `/chat refresh` | 重新读取 Codex Desktop 中的新记录，更新总页数并停留在当前页 |
@@ -151,11 +151,11 @@ Codex Desktop 对话的模型、推理强度和权限由 Desktop 管理。对于
 7. 在对话记录卡片的输入框中填写消息并点击“发送”：原卡片会立即显示你的消息；Codex 出现第一条可见响应后，原卡片再自动更新一次。后续进展点击“刷新”查看，避免执行期间不断产生新卡片。
 8. 也可以直接发送普通飞书消息，消息和回复会进入已绑定的 Codex 对话；这种方式仍按普通消息发送回复。
 
-对话卡片底部提供“查看”“新建对话”和“返回项目列表”按钮。点击“新建对话”后发送第一条普通消息，即可在当前项目中创建对话。项目列表的返回按钮会明确显示“返回帮助”；对话列表的返回按钮会返回当前项目所在的项目列表页。
+对话卡片底部提供“查看”“新建对话”和“返回项目列表”按钮。点击“新建对话”会在原卡片中直接进入待创建对话的详情页，可以立刻在卡片输入框中发送第一条消息；Codex 返回准确对话 ID 后自动完成绑定。如果未发送消息就返回对话列表，该临时状态会被清理，不会产生无 ID 条目。项目列表的返回按钮会明确显示“返回帮助”；对话列表的返回按钮会返回当前项目所在的项目列表页。
 
 如果需要重新显示当前记录页，可以发送 `/chat current`；跳到指定记录页使用 `/chat history <页码>`；刷新后跳到最后一页使用 `/chat latest`。如果需要为新对话预先命名，可以发送 `/chat new <标题>`。
 
-历史记录采用按需读取：cc-connect 不需要为每个已绑定对话保持长期 IPC 连接。飞书向 Codex 发送消息时使用一次性本机 IPC；从卡片发送时只自动显示 Codex 的首次响应，查看 Desktop 中后来产生的内容时，点击“刷新”即可从对话日志增量读取。
+历史记录采用按需读取：cc-connect 不需要为每个已绑定对话保持长期 IPC 连接。既有对话通过 Codex Desktop 本机 IPC 发送，新对话通过官方 Codex App Server 创建并取得准确 ID；从卡片发送时只自动显示 Codex 的首次响应，查看 Desktop 中后来产生的内容时，点击“刷新”即可从对话日志增量读取。
 
 历史卡片使用不同的角色标签、颜色和消息容器区分“你”与“Codex”。任务执行期间的 Codex 阶段性说明会暂时显示；任务完成后刷新记录时，这些 `commentary` 内容会隐藏，只保留最终答复。
 
@@ -251,7 +251,7 @@ app_id = "cli_xxxxxxxxxxxxxxxx"
 app_secret = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 enable_feishu_card = true
 thread_isolation = true
-allow_from = "*"
+allow_from = "ou_替换成你自己的飞书_open_id"
 ```
 
 然后限制凭据文件权限：
@@ -270,7 +270,7 @@ chmod 600 ~/.cc-connect/config.toml
 - `allow_from` 设置允许使用机器人的飞书用户；发送 `/whoami` 可以获得自己的 open ID。
 - 不使用卡片时可设置 `enable_feishu_card = false`，此时不需要 `card.action.trigger`。
 
-### 5. 首次启动与 macOS 授权
+### 5. 首次启动
 
 确保 Codex Desktop 已打开，然后前台启动：
 
@@ -280,7 +280,7 @@ chmod 600 ~/.cc-connect/config.toml
   --force
 ```
 
-首次执行 `/chat new` 时，macOS 可能要求终端或 cc-connect 控制 Codex/ChatGPT。请在“系统设置 → 隐私与安全性”中允许相关的“辅助功能”和“自动化”权限。
+新对话通过 Codex Desktop 自带的 App Server 创建，既有对话通过 Desktop 本机 IPC 继续；cc-connect 不操作 Desktop 输入框，也不需要 macOS“辅助功能”或“自动化”权限。
 
 启动成功的日志应包含：
 
@@ -329,7 +329,7 @@ connected to wss://msg-frontier.feishu.cn/...
 /chat list
 ```
 
-通过对话卡片绑定已有对话，点击被高亮对话右侧的“查看”打开最新记录页，然后发送测试消息；需要查看 Desktop 中新增的内容时点击“刷新”。也可以点击“新建对话”，再发送第一条消息。
+通过对话卡片绑定已有对话，点击“查看”打开最新记录页，然后发送测试消息；需要查看 Desktop 中新增的内容时点击“刷新”。也可以点击“新建对话”，在随即显示的详情卡片中发送第一条消息。
 
 ## 本机 CLI 常用命令
 
@@ -368,7 +368,7 @@ cc-connect doctor --config ~/.cc-connect/config.toml
 - `/chat list` 没有对话：先选择项目，并确认该项目在 Codex Desktop 中有可见对话。
 - 对话记录没有更新：在记录卡片中点击“刷新”，或发送 `/chat refresh`；刷新会保留当前页，点击“最新页”或发送 `/chat latest` 可刷新并跳到新增消息。
 - 无法连接 Codex Desktop：确认 Desktop 正在运行且已登录，然后重启 cc-connect。
-- `/chat new` 无法发送第一条消息：确认 Desktop 窗口可见、没有弹窗遮挡，并授予辅助功能和自动化权限。
+- `/chat new` 无法发送第一条消息：确认 Codex Desktop 已安装并已登录，检查日志中是否能找到 Desktop 内置的 `codex app-server`。
 - 飞书没有回复：检查应用已发布、可用范围正确，并确认 `im.message.receive_v1` 已使用长连接订阅。
 - 卡片能显示但按钮无响应：订阅 `card.action.trigger`，或设置 `enable_feishu_card = false`。
 

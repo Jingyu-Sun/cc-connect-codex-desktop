@@ -140,6 +140,7 @@ type Platform struct {
 	wsClient         *larkws.Client
 	handler          core.MessageHandler
 	cardNavHandler   core.CardNavigationHandler
+	i18n             *core.I18n
 	cancel           context.CancelFunc
 	dedup            *core.MessageDedup
 	botOpenID        string
@@ -150,18 +151,18 @@ type Platform struct {
 	// Issue #1618: previous behavior treated botOpenID=="" as "filter off", which
 	// silently turned the bot into a loud responder for the rest of the process
 	// lifetime when the bot-info API failed.
-	groupFilterDegraded     bool
-	groupFilterDegradedAt   time.Time
-	groupFilterDegradedErr  string
-	groupFilterRetryCancel  context.CancelFunc
-	groupFilterRetryStop    chan struct{}
-	peerBots                map[string]string // app_id -> friendly alias, for quoted-reply attribution
-	mentionMap       map[string]string // agent name -> open_id (for outbound @ resolution)
-	userNameCache    sync.Map          // open_id -> display name
-	chatNameCache    sync.Map          // chat_id -> chat name
-	chatMemberCache  sync.Map          // chatID -> *chatMemberEntry
-	recalledMu       sync.Mutex
-	recalledMsgIDs   map[string]time.Time // message_id -> recall time, short TTL race guard
+	groupFilterDegraded    bool
+	groupFilterDegradedAt  time.Time
+	groupFilterDegradedErr string
+	groupFilterRetryCancel context.CancelFunc
+	groupFilterRetryStop   chan struct{}
+	peerBots               map[string]string // app_id -> friendly alias, for quoted-reply attribution
+	mentionMap             map[string]string // agent name -> open_id (for outbound @ resolution)
+	userNameCache          sync.Map          // open_id -> display name
+	chatNameCache          sync.Map          // chat_id -> chat name
+	chatMemberCache        sync.Map          // chatID -> *chatMemberEntry
+	recalledMu             sync.Mutex
+	recalledMsgIDs         map[string]time.Time // message_id -> recall time, short TTL race guard
 	// Webhook mode fields (for Lark international version)
 	server       *http.Server
 	port         string
@@ -181,6 +182,11 @@ type Platform struct {
 	// without requiring another @bot mention. Value is the last-seen time so
 	// stale entries can be expired by a future TTL sweep if needed.
 	activeThreadSessions sync.Map // sessionKey -> time.Time
+	// chatTypes remembers the signed message-event chat type so card callbacks
+	// can enforce group_only consistently. Card callbacks do not carry
+	// chat_type themselves; after a restart an unknown chat is verified through
+	// the Chat API and rejected if verification is unavailable.
+	chatTypes sync.Map // chatID -> "group" | "p2p"
 
 	richCardImageMu         sync.Mutex
 	richCardImageResolved   map[string]string
@@ -426,6 +432,7 @@ func newPlatform(name, domain string, opts map[string]any) (core.Platform, error
 		mentionMap:                 mentionMap,
 		imageBatch:                 make(map[string]*imageBatchEntry),
 		imageBatchWindow:           imageBatchWindow,
+		i18n:                       core.NewI18n(core.LangEnglish),
 	}
 	if !useInteractiveCard {
 		base.self = base
@@ -437,6 +444,26 @@ func newPlatform(name, domain string, opts map[string]any) (core.Platform, error
 }
 
 func (p *Platform) Name() string { return p.platformName }
+
+func (p *Platform) SetLanguage(lang core.Language) {
+	p.mu.Lock()
+	if p.i18n == nil {
+		p.i18n = core.NewI18n(lang)
+	} else {
+		p.i18n.SetLang(lang)
+	}
+	p.mu.Unlock()
+}
+
+func (p *Platform) cardActionText(key core.MsgKey) string {
+	p.mu.Lock()
+	if p.i18n == nil {
+		p.i18n = core.NewI18n(core.LangEnglish)
+	}
+	i18n := p.i18n
+	p.mu.Unlock()
+	return i18n.T(key)
+}
 
 func (p *Platform) ProgressStyle() string { return p.progressStyle }
 
@@ -689,13 +716,6 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 		return nil, nil
 	}
 
-	// Check allow_chat filter: skip card actions from chats this platform doesn't own.
-	if event.Event.Context != nil && event.Event.Context.OpenChatID != "" {
-		if !core.AllowList(p.allowChat, event.Event.Context.OpenChatID) {
-			return nil, nil
-		}
-	}
-
 	actionVal, _ := event.Event.Action.Value["action"].(string)
 
 	// select_static callbacks put the chosen value in event.Event.Action.Option
@@ -732,7 +752,23 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	if chatID == "" {
 		chatID = userID
 	}
-	sessionKey := p.sessionKeyFromCardAction(chatID, userID, event.Event.Action.Value)
+	sessionKey, authorized := p.authorizeCardAction(chatID, userID, event.Event.Action.Value)
+	if !authorized {
+		slog.Warn(p.tag()+": rejected unauthorized card action",
+			"chat_id", chatID,
+			"user_id", userID,
+			"action", actionVal,
+		)
+		return &callback.CardActionTriggerResponse{
+			Toast: &callback.Toast{Type: "error", Content: p.cardActionText(core.MsgCardActionUnauthorized)},
+		}, nil
+	}
+
+	eventID := cardActionEventID(event)
+	if eventID != "" && p.dedup.IsDuplicate("card:"+eventID) {
+		slog.Debug(p.tag()+": duplicate card action ignored", "event_id", eventID, "action", actionVal)
+		return nil, nil
+	}
 
 	// submit:/chat message — send from the history-card form, replace the
 	// source card immediately, then let a turn-scoped platform wrapper patch
@@ -742,13 +778,13 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 		content = strings.TrimSpace(content)
 		if content == "" {
 			return &callback.CardActionTriggerResponse{
-				Toast: &callback.Toast{Type: "warning", Content: "请输入消息 / Please enter a message"},
+				Toast: &callback.Toast{Type: "warning", Content: p.cardActionText(core.MsgCardActionEmptyMessage)},
 			}, nil
 		}
 		interactive, ok := p.dispatchPlatform().(*interactivePlatform)
 		if !ok || p.cardNavHandler == nil {
 			return &callback.CardActionTriggerResponse{
-				Toast: &callback.Toast{Type: "error", Content: "消息发送不可用 / Message sending is unavailable"},
+				Toast: &callback.Toast{Type: "error", Content: p.cardActionText(core.MsgCardActionSendUnavailable)},
 			}, nil
 		}
 		p.rememberCardActionMessageID(sessionKey, messageID)
@@ -756,7 +792,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 		msg := &core.Message{
 			SessionKey:          sessionKey,
 			Platform:            p.platformName,
-			MessageID:           fmt.Sprintf("%s:card:%d", messageID, time.Now().UnixNano()),
+			MessageID:           cardActionMessageID(messageID, eventID),
 			UserID:              userID,
 			UserName:            p.resolveUserName(userID),
 			ChatName:            p.resolveChatName(chatID),
@@ -784,7 +820,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 			return &callback.CardActionTriggerResponse{
 				Toast: &callback.Toast{
 					Type:    "info",
-					Content: "已记录选择（Selection recorded）",
+					Content: p.cardActionText(core.MsgCardActionSelectionRecorded),
 				},
 			}, nil
 		}
@@ -936,6 +972,85 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	return nil, nil
 }
 
+func cardActionEventID(event *callback.CardActionTriggerEvent) string {
+	if event == nil || event.EventV2Base == nil || event.EventV2Base.Header == nil {
+		return ""
+	}
+	return strings.TrimSpace(event.EventV2Base.Header.EventID)
+}
+
+func cardActionMessageID(messageID, eventID string) string {
+	messageID = strings.TrimSpace(messageID)
+	eventID = strings.TrimSpace(eventID)
+	if eventID != "" {
+		return messageID + ":card:" + eventID
+	}
+	// SDK unit tests and old callback payloads may omit an event header. The
+	// production V2 callback always supplies event_id; keep a unique fallback
+	// only for compatibility with those legacy payloads.
+	return fmt.Sprintf("%s:card:%d", messageID, time.Now().UnixNano())
+}
+
+func (p *Platform) authorizeCardAction(chatID, userID string, value map[string]any) (string, bool) {
+	chatID = strings.TrimSpace(chatID)
+	userID = strings.TrimSpace(userID)
+	if chatID == "" || userID == "" || !core.AllowList(p.allowFrom, userID) {
+		return "", false
+	}
+	if !core.AllowList(p.allowChat, chatID) {
+		return "", false
+	}
+	if p.groupOnly {
+		if chatType, ok := p.cardActionChatType(chatID); !ok || chatType != "group" {
+			return "", false
+		}
+	}
+
+	sessionKey := p.sessionKeyFromCardAction(chatID, userID, value)
+	if !p.cardActionSessionKeyOwnedBy(sessionKey, chatID, userID) {
+		return "", false
+	}
+	return sessionKey, true
+}
+
+func (p *Platform) cardActionChatType(chatID string) (string, bool) {
+	if chatType, ok := p.chatTypes.Load(chatID); ok {
+		return chatType.(string), true
+	}
+	if p.client == nil {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	resp, err := p.client.Im.Chat.Get(ctx, larkim.NewGetChatReqBuilder().ChatId(chatID).Build())
+	if err != nil || !resp.Success() || resp.Data == nil || resp.Data.ChatMode == nil {
+		slog.Warn(p.tag()+": failed to verify card action chat type", "chat_id", chatID, "error", err)
+		return "", false
+	}
+	chatType := "group"
+	if strings.EqualFold(strings.TrimSpace(*resp.Data.ChatMode), "p2p") {
+		chatType = "p2p"
+	}
+	p.chatTypes.Store(chatID, chatType)
+	return chatType, true
+}
+
+func (p *Platform) cardActionSessionKeyOwnedBy(sessionKey, chatID, userID string) bool {
+	sessionKey = strings.TrimSpace(sessionKey)
+	prefix := p.tag() + ":" + chatID
+	if sessionKey == "" || !strings.HasPrefix(sessionKey, prefix) {
+		return false
+	}
+
+	if p.threadIsolation && strings.HasPrefix(sessionKey, prefix+":root:") {
+		return strings.TrimSpace(strings.TrimPrefix(sessionKey, prefix+":root:")) != ""
+	}
+	if p.shareSessionInChannel {
+		return sessionKey == prefix
+	}
+	return sessionKey == prefix+":"+userID
+}
+
 func (p *Platform) rememberCardActionMessageID(sessionKey, messageID string) {
 	if sessionKey == "" || messageID == "" {
 		return
@@ -980,7 +1095,7 @@ func (p *Platform) runCardActionUpdate(actionVal, sessionKey string, render func
 		return &callback.CardActionTriggerResponse{
 			Toast: &callback.Toast{
 				Type:    "info",
-				Content: "⏳ Loading... / 加载中...",
+				Content: p.cardActionText(core.MsgCardActionLoading),
 			},
 		}
 	}
@@ -1465,6 +1580,9 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 	chatType := ""
 	if msg.ChatType != nil {
 		chatType = *msg.ChatType
+	}
+	if chatID != "" && chatType != "" {
+		p.chatTypes.Store(chatID, chatType)
 	}
 	mentionCount := len(msg.Mentions)
 	slog.Debug(p.tag()+": inbound message",

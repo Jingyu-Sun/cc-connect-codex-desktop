@@ -32,7 +32,7 @@ func TestDesktopSessionReadsNewDesktopReplyWithoutReplayingHistory(t *testing.T)
 		return err
 	}}
 
-	s, err := newDesktopSessionWithDeps(context.Background(), store.record.RootPath, store.record.ID, store, ui, turnSender)
+	s, err := newDesktopSessionWithDeps(context.Background(), store.record.RootPath, store.record.ID, store, ui, turnSender, nil)
 	if err != nil {
 		t.Fatalf("newDesktopSessionWithDeps: %v", err)
 	}
@@ -53,26 +53,46 @@ func TestDesktopSessionReadsNewDesktopReplyWithoutReplayingHistory(t *testing.T)
 	if !result.Done || result.SessionID != "thread-1" {
 		t.Fatalf("result = %#v, want completed thread-1", result)
 	}
-	if ui.openedThread != "thread-1" || ui.submitted != "" {
-		t.Fatalf("ui calls = thread %q submitted prompt %q", ui.openedThread, ui.submitted)
+	if ui.openThreadCalls != 0 {
+		t.Fatalf("OpenThread calls = %d, want 0 while IPC owner is available", ui.openThreadCalls)
 	}
 	if turnSender.request.ThreadID != "thread-1" || turnSender.request.Prompt != "hello" || turnSender.request.SenderRequestID != "msg-1" {
 		t.Fatalf("IPC turn request = %#v", turnSender.request)
 	}
+	s.watchMu.Lock()
+	watchDone := s.watchDone
+	s.watchMu.Unlock()
+	select {
+	case <-watchDone:
+	case <-time.After(time.Second):
+		t.Fatal("rollout watcher did not stop after task_complete")
+	}
 }
 
-func TestDesktopSessionNewChatDiscoversDesktopThread(t *testing.T) {
+func TestDesktopSessionNewChatUsesAppServerReturnedThreadID(t *testing.T) {
 	root := t.TempDir()
-	rollout := filepath.Join(root, "new-rollout.jsonl")
-	store := &fakeDesktopThreadStore{
-		record: codexDesktopThread{ID: "new-thread", RootPath: root, RolloutPath: rollout},
-		ids:    map[string]struct{}{"old-thread": {}},
+	rollout := filepath.Join(root, "new-thread.jsonl")
+	if err := os.WriteFile(rollout, nil, 0o600); err != nil {
+		t.Fatalf("create rollout: %v", err)
 	}
-	ui := &fakeDesktopUI{onSubmit: func(string) error {
-		return os.WriteFile(rollout, []byte(desktopRolloutTurn("starting", "created answer")), 0o644)
-	}}
+	store := &fakeDesktopThreadStore{record: codexDesktopThread{ID: "new-thread", RootPath: root, RolloutPath: rollout}}
+	ui := &fakeDesktopUI{}
+	turnSender := &fakeDesktopTurnSender{}
+	child := newFakeAppServerAgentSession("new-thread", root)
+	child.onSend = func(prompt, messageID string) {
+		if prompt != "create this" || messageID != "msg-2" {
+			t.Errorf("App Server Send(%q, %q)", prompt, messageID)
+		}
+		child.events <- core.Event{Type: core.EventText, Content: "created answer"}
+		child.events <- core.Event{Type: core.EventResult, SessionID: "new-thread", Done: true}
+	}
+	factoryCalls := 0
+	factory := func(context.Context) (core.AgentSession, error) {
+		factoryCalls++
+		return child, nil
+	}
 
-	s, err := newDesktopSessionWithDeps(context.Background(), root, "", store, ui, &fakeDesktopTurnSender{})
+	s, err := newDesktopSessionWithDeps(context.Background(), root, "", store, ui, turnSender, factory)
 	if err != nil {
 		t.Fatalf("newDesktopSessionWithDeps: %v", err)
 	}
@@ -83,16 +103,25 @@ func TestDesktopSessionNewChatDiscoversDesktopThread(t *testing.T) {
 	if got := s.CurrentSessionID(); got != "new-thread" {
 		t.Fatalf("CurrentSessionID() = %q, want new-thread", got)
 	}
-	if ui.openedNew != root {
-		t.Fatalf("OpenNew root = %q, want %q", ui.openedNew, root)
+	if factoryCalls != 1 {
+		t.Fatalf("App Server factory calls = %d, want 1", factoryCalls)
 	}
-	if !ui.submittedComposerKnownEmpty {
-		t.Fatal("new chat submit did not take ownership of the fresh composer")
+	if ui.openThreadCalls != 0 || turnSender.calls != 0 {
+		t.Fatalf("new chat touched Desktop UI/IPC: open=%d ipc=%d", ui.openThreadCalls, turnSender.calls)
 	}
 	if event := waitDesktopEvent(t, s.Events(), core.EventText); event.Content != "created answer" {
 		t.Fatalf("text = %q, want created answer", event.Content)
 	}
 	_ = waitDesktopEvent(t, s.Events(), core.EventResult)
+	if child.Alive() {
+		t.Fatal("completed App Server child remained alive after Desktop rollout became available")
+	}
+	if err := s.Send("continue through Desktop", "msg-3", nil, nil); err != nil {
+		t.Fatalf("second Send: %v", err)
+	}
+	if turnSender.calls != 1 || turnSender.request.ThreadID != "new-thread" {
+		t.Fatalf("second turn did not transition to Desktop IPC: calls=%d request=%+v", turnSender.calls, turnSender.request)
+	}
 }
 
 func TestDesktopSessionPartialRolloutLineIsRetried(t *testing.T) {
@@ -104,12 +133,15 @@ func TestDesktopSessionPartialRolloutLineIsRetried(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := &desktopSession{ctx: ctx, cancel: cancel, events: make(chan core.Event, 4)}
-	cursor, err := s.readRollout(rollout, 0)
+	cursor, completed, err := s.readRollout(rollout, 0)
 	if err != nil {
 		t.Fatalf("read partial rollout: %v", err)
 	}
 	if cursor != 0 {
 		t.Fatalf("cursor = %d, want 0 for incomplete line", cursor)
+	}
+	if completed {
+		t.Fatal("partial line reported a completed turn")
 	}
 	select {
 	case event := <-s.events:
@@ -124,11 +156,34 @@ func TestDesktopSessionPartialRolloutLineIsRetried(t *testing.T) {
 		t.Fatalf("complete rollout line: %v", err)
 	}
 	_ = f.Close()
-	if _, err := s.readRollout(rollout, cursor); err != nil {
+	if _, _, err := s.readRollout(rollout, cursor); err != nil {
 		t.Fatalf("read completed rollout: %v", err)
 	}
 	if event := waitDesktopEvent(t, s.Events(), core.EventText); event.Content != "done" {
 		t.Fatalf("text = %q, want done", event.Content)
+	}
+}
+
+func TestDesktopSessionRolloutWatcherIgnoresAnotherTurn(t *testing.T) {
+	rollout := filepath.Join(t.TempDir(), "turns.jsonl")
+	content := desktopRolloutTurnWithID("other-turn", "other work", "other answer") +
+		desktopRolloutTurnWithID("turn-test", "target work", "target answer")
+	if err := os.WriteFile(rollout, []byte(content), 0o600); err != nil {
+		t.Fatalf("write rollout: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &desktopSession{ctx: ctx, cancel: cancel, events: make(chan core.Event, 8)}
+	active := false
+	_, completed, err := s.readRolloutTurn(rollout, 0, "turn-test", &active)
+	if err != nil || !completed {
+		t.Fatalf("read target turn: completed=%v err=%v", completed, err)
+	}
+	if event := waitDesktopEvent(t, s.Events(), core.EventThinking); event.Content != "target work" {
+		t.Fatalf("thinking = %q, want target work", event.Content)
+	}
+	if event := waitDesktopEvent(t, s.Events(), core.EventText); event.Content != "target answer" {
+		t.Fatalf("answer = %q, want target answer", event.Content)
 	}
 }
 
@@ -153,7 +208,7 @@ func TestDesktopSessionRetriesOnlyWhenDesktopIPCHadNoOwner(t *testing.T) {
 		return nil
 	}
 
-	s, err := newDesktopSessionWithDeps(context.Background(), store.record.RootPath, store.record.ID, store, ui, turnSender)
+	s, err := newDesktopSessionWithDeps(context.Background(), store.record.RootPath, store.record.ID, store, ui, turnSender, nil)
 	if err != nil {
 		t.Fatalf("newDesktopSessionWithDeps: %v", err)
 	}
@@ -161,8 +216,8 @@ func TestDesktopSessionRetriesOnlyWhenDesktopIPCHadNoOwner(t *testing.T) {
 	if err := s.Send("retry safely", "feishu-message-1", nil, nil); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	if ui.openThreadCalls != 2 {
-		t.Fatalf("OpenThread calls = %d, want 2", ui.openThreadCalls)
+	if ui.openThreadCalls != 1 {
+		t.Fatalf("OpenThread calls = %d, want 1 remount after no owner", ui.openThreadCalls)
 	}
 	if turnSender.calls != 2 {
 		t.Fatalf("StartTurn calls = %d, want 2", turnSender.calls)
@@ -184,7 +239,7 @@ func TestDesktopSessionDoesNotRetryAmbiguousIPCFailure(t *testing.T) {
 	turnSender := &fakeDesktopTurnSender{onStart: func(codexDesktopTurnRequest) error {
 		return errors.New("request timed out after delivery")
 	}}
-	s, err := newDesktopSessionWithDeps(context.Background(), store.record.RootPath, store.record.ID, store, ui, turnSender)
+	s, err := newDesktopSessionWithDeps(context.Background(), store.record.RootPath, store.record.ID, store, ui, turnSender, nil)
 	if err != nil {
 		t.Fatalf("newDesktopSessionWithDeps: %v", err)
 	}
@@ -192,16 +247,65 @@ func TestDesktopSessionDoesNotRetryAmbiguousIPCFailure(t *testing.T) {
 	if err := s.Send("do not duplicate", "feishu-message-2", nil, nil); err == nil {
 		t.Fatal("Send succeeded, want timeout error")
 	}
-	if ui.openThreadCalls != 1 || turnSender.calls != 1 {
-		t.Fatalf("calls = open %d start %d, want one each", ui.openThreadCalls, turnSender.calls)
+	if ui.openThreadCalls != 0 || turnSender.calls != 1 {
+		t.Fatalf("calls = open %d start %d, want no UI open and one IPC attempt", ui.openThreadCalls, turnSender.calls)
+	}
+}
+
+func TestDesktopSessionSecuresAndCleansTemporaryAttachments(t *testing.T) {
+	root := t.TempDir()
+	s, err := newDesktopSessionWithDeps(context.Background(), root, "", &fakeDesktopThreadStore{}, &fakeDesktopUI{}, &fakeDesktopTurnSender{}, nil)
+	if err != nil {
+		t.Fatalf("newDesktopSessionWithDeps: %v", err)
+	}
+	_, err = s.stageAttachments("inspect", "message-1",
+		[]core.ImageAttachment{{MimeType: "image/png", Data: []byte("png")}},
+		[]core.FileAttachment{{FileName: "notes.txt", MimeType: "text/plain", Data: []byte("secret")}},
+	)
+	if err != nil {
+		t.Fatalf("stageAttachments: %v", err)
+	}
+	s.tempMu.Lock()
+	paths := append([]string(nil), s.tempPaths...)
+	s.tempMu.Unlock()
+	if len(paths) != 2 {
+		t.Fatalf("temporary paths = %v, want file and image", paths)
+	}
+	for _, path := range paths {
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			t.Fatalf("stat %s: %v", path, statErr)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("file mode for %s = %#o, want 0600", path, got)
+		}
+		dirInfo, statErr := os.Stat(filepath.Dir(path))
+		if statErr != nil {
+			t.Fatalf("stat dir for %s: %v", path, statErr)
+		}
+		if got := dirInfo.Mode().Perm(); got != 0o700 {
+			t.Fatalf("directory mode for %s = %#o, want 0700", path, got)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	for _, path := range paths {
+		if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("temporary attachment survived Close: %s (%v)", path, statErr)
+		}
 	}
 }
 
 func desktopRolloutTurn(commentary, answer string) string {
-	return `{"type":"event_msg","payload":{"type":"task_started"}}` + "\n" +
-		`{"type":"event_msg","payload":{"type":"agent_message","phase":"commentary","message":"` + commentary + `"}}` + "\n" +
-		`{"type":"event_msg","payload":{"type":"agent_message","phase":"final_answer","message":"` + answer + `"}}` + "\n" +
-		`{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"` + answer + `"}}` + "\n"
+	return desktopRolloutTurnWithID("turn-test", commentary, answer)
+}
+
+func desktopRolloutTurnWithID(turnID, commentary, answer string) string {
+	return `{"type":"event_msg","payload":{"type":"task_started","turn_id":"` + turnID + `"}}` + "\n" +
+		`{"type":"event_msg","payload":{"type":"agent_message","turn_id":"` + turnID + `","phase":"commentary","message":"` + commentary + `"}}` + "\n" +
+		`{"type":"event_msg","payload":{"type":"agent_message","turn_id":"` + turnID + `","phase":"final_answer","message":"` + answer + `"}}` + "\n" +
+		`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"` + turnID + `","last_agent_message":"` + answer + `"}}` + "\n"
 }
 
 func waitDesktopEvent(t *testing.T, events <-chan core.Event, want core.EventType) core.Event {
@@ -222,7 +326,6 @@ func waitDesktopEvent(t *testing.T, events <-chan core.Event, want core.EventTyp
 
 type fakeDesktopThreadStore struct {
 	record codexDesktopThread
-	ids    map[string]struct{}
 }
 
 func (s *fakeDesktopThreadStore) Lookup(context.Context, string) (codexDesktopThread, error) {
@@ -232,29 +335,10 @@ func (s *fakeDesktopThreadStore) Lookup(context.Context, string) (codexDesktopTh
 	return s.record, nil
 }
 
-func (s *fakeDesktopThreadStore) VisibleIDs(context.Context, string) (map[string]struct{}, error) {
-	copyIDs := make(map[string]struct{}, len(s.ids))
-	for id := range s.ids {
-		copyIDs[id] = struct{}{}
-	}
-	return copyIDs, nil
-}
-
-func (s *fakeDesktopThreadStore) FindNew(context.Context, string, map[string]struct{}) (codexDesktopThread, error) {
-	if s.record.ID == "" {
-		return codexDesktopThread{}, errors.New("missing record")
-	}
-	return s.record, nil
-}
-
 type fakeDesktopUI struct {
-	mu                          sync.Mutex
-	openedThread                string
-	openThreadCalls             int
-	openedNew                   string
-	submitted                   string
-	submittedComposerKnownEmpty bool
-	onSubmit                    func(string) error
+	mu              sync.Mutex
+	openedThread    string
+	openThreadCalls int
 }
 
 func (u *fakeDesktopUI) OpenThread(_ context.Context, threadID string) error {
@@ -270,35 +354,56 @@ type fakeDesktopTurnSender struct {
 	request codexDesktopTurnRequest
 	calls   int
 	onStart func(codexDesktopTurnRequest) error
+	turnID  string
 }
 
-func (s *fakeDesktopTurnSender) StartTurn(_ context.Context, request codexDesktopTurnRequest) error {
+func (s *fakeDesktopTurnSender) StartTurn(_ context.Context, request codexDesktopTurnRequest) (string, error) {
 	s.mu.Lock()
 	s.request = request
 	s.calls++
 	hook := s.onStart
 	s.mu.Unlock()
 	if hook != nil {
-		return hook(request)
+		if err := hook(request); err != nil {
+			return "", err
+		}
+	}
+	if s.turnID != "" {
+		return s.turnID, nil
+	}
+	return "turn-test", nil
+}
+
+type fakeAppServerAgentSession struct {
+	id      string
+	workDir string
+	events  chan core.Event
+	onSend  func(prompt, messageID string)
+	alive   bool
+}
+
+func newFakeAppServerAgentSession(id, workDir string) *fakeAppServerAgentSession {
+	return &fakeAppServerAgentSession{id: id, workDir: workDir, events: make(chan core.Event, 8), alive: true}
+}
+
+func (s *fakeAppServerAgentSession) Send(prompt, messageID string, _ []core.ImageAttachment, _ []core.FileAttachment) error {
+	if s.onSend != nil {
+		s.onSend(prompt, messageID)
 	}
 	return nil
 }
 
-func (u *fakeDesktopUI) OpenNew(_ context.Context, rootPath string) error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.openedNew = rootPath
+func (s *fakeAppServerAgentSession) RespondPermission(string, core.PermissionResult) error {
 	return nil
 }
-
-func (u *fakeDesktopUI) Submit(_ context.Context, prompt string, composerKnownEmpty bool) error {
-	u.mu.Lock()
-	u.submitted = prompt
-	u.submittedComposerKnownEmpty = composerKnownEmpty
-	hook := u.onSubmit
-	u.mu.Unlock()
-	if hook != nil {
-		return hook(prompt)
+func (s *fakeAppServerAgentSession) Events() <-chan core.Event { return s.events }
+func (s *fakeAppServerAgentSession) CurrentSessionID() string  { return s.id }
+func (s *fakeAppServerAgentSession) Alive() bool               { return s.alive }
+func (s *fakeAppServerAgentSession) GetWorkDir() string        { return s.workDir }
+func (s *fakeAppServerAgentSession) Close() error {
+	if s.alive {
+		s.alive = false
+		close(s.events)
 	}
 	return nil
 }

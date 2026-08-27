@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -164,6 +165,37 @@ func normalizeReasoningEffort(raw string) string {
 	default:
 		return ""
 	}
+}
+
+func resolveDesktopCodexCommand(command string) string {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		command = "codex"
+	}
+	if filepath.IsAbs(command) || strings.ContainsRune(command, filepath.Separator) {
+		return command
+	}
+	if runtime.GOOS == "darwin" && command == "codex" {
+		candidates := []string{
+			"/Applications/ChatGPT.app/Contents/Resources/codex",
+			"/Applications/Codex.app/Contents/Resources/codex",
+		}
+		if home, err := os.UserHomeDir(); err == nil {
+			candidates = append(candidates,
+				filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex"),
+				filepath.Join(home, "Applications", "Codex.app", "Contents", "Resources", "codex"),
+			)
+		}
+		for _, candidate := range candidates {
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+				return candidate
+			}
+		}
+	}
+	if resolved, err := exec.LookPath(command); err == nil {
+		return resolved
+	}
+	return command
 }
 
 func (a *Agent) Name() string { return "codex" }
@@ -506,25 +538,39 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 		}
 	}
 
+	appServerCfg := appServerSessionConfig{
+		URL:           appServerURL,
+		WorkDir:       workDir,
+		Model:         model,
+		Effort:        reasoningEffort,
+		Mode:          mode,
+		BaseURL:       baseURL,
+		ModelProvider: provName,
+		ExtraEnv:      extraEnv,
+		CodexHome:     codexHome,
+		SystemPrompt:  systemPrompt,
+		AppendPrompt:  appendPrompt,
+		Command:       cliBin,
+		CommandArgs:   cliExtraArgs,
+	}
 	if backend == "app_server" {
-		return newAppServerSession(ctx, appServerURL, workDir, model, reasoningEffort, mode, sessionID, baseURL, provName, extraEnv, codexHome, systemPrompt, appendPrompt)
+		return newAppServerSession(ctx, appServerCfg, sessionID)
 	}
 	if backend == "desktop" {
-		return newDesktopSession(ctx, workDir, sessionID, codexHome)
+		// A new Desktop-visible chat is created lazily on the first message via
+		// the official local App Server. Existing chats continue through the
+		// Desktop owner IPC so Desktop and Feishu coordinate the same turn.
+		appServerCfg.URL = "stdio://"
+		appServerCfg.Command = resolveDesktopCodexCommand(appServerCfg.Command)
+		return newDesktopSession(ctx, workDir, sessionID, codexHome, func(factoryCtx context.Context) (core.AgentSession, error) {
+			return newAppServerSession(factoryCtx, appServerCfg, "")
+		})
 	}
 	if codexHome != "" {
 		extraEnv = append(extraEnv, "CODEX_HOME="+codexHome)
 	}
 
 	return newCodexSession(ctx, cliBin, cliExtraArgs, workDir, model, reasoningEffort, mode, sessionID, baseURL, extraEnv, provName, systemPrompt, appendPrompt)
-}
-
-func (a *Agent) ShouldObserveBoundChat() bool {
-	// Desktop chat history is read on demand from the append-only rollout log.
-	// A bound chat therefore does not need a permanent background observer;
-	// normal Feishu turns still open a short-lived Desktop session and wait for
-	// that turn's result.
-	return false
 }
 
 // ValidateSessionID prevents persisted cc-connect sessions created by the
@@ -543,7 +589,26 @@ func (a *Agent) ValidateSessionID(ctx context.Context, sessionID string) bool {
 	if err != nil {
 		return false
 	}
-	return normalizeDesktopRoot(record.RootPath) == normalizeDesktopRoot(workDir)
+	if normalizeDesktopRoot(record.RootPath) == normalizeDesktopRoot(workDir) {
+		return true
+	}
+	state, stateErr := readCodexGlobalState(codexHome)
+	if stateErr != nil || state == nil {
+		return false
+	}
+	selectedRoot := normalizeDesktopRoot(workDir)
+	chatRoot := normalizeDesktopRoot(record.RootPath)
+	for _, project := range state.LocalProjects {
+		containsSelected, containsChat := false, false
+		for _, root := range normalizeDesktopRoots(project.RootPaths) {
+			containsSelected = containsSelected || root == selectedRoot
+			containsChat = containsChat || root == chatRoot
+		}
+		if containsSelected && containsChat {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Agent) ListSessions(_ context.Context) ([]core.AgentSessionInfo, error) {

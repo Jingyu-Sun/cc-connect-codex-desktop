@@ -57,6 +57,11 @@ type Session struct {
 	// sessions cannot permanently occupy the active slot.
 	ExplicitActivatedAt time.Time `json:"explicit_activated_at,omitempty"`
 
+	// PendingProjectChat marks the temporary local session created by
+	// `/chat new` before Codex assigns its first-party chat ID. It prevents
+	// generic named sessions from being mistaken for disposable placeholders.
+	PendingProjectChat bool `json:"pending_project_chat,omitempty"`
+
 	mu   sync.Mutex `json:"-"`
 	busy bool       `json:"-"`
 }
@@ -134,6 +139,9 @@ func (s *Session) SetAgentInfo(agentSessionID, agentType, name string) {
 	s.AgentSessionID = agentSessionID
 	s.AgentType = agentType
 	s.Name = name
+	if agentSessionID != "" {
+		s.PendingProjectChat = false
+	}
 }
 
 // GetAgentSessionID atomically reads the agent session ID.
@@ -240,6 +248,21 @@ func (s *Session) SetAgentSessionID(id, agentType string) {
 	}
 	s.AgentSessionID = id
 	s.AgentType = agentType
+	if id != "" {
+		s.PendingProjectChat = false
+	}
+}
+
+func (s *Session) MarkPendingProjectChat() {
+	s.mu.Lock()
+	s.PendingProjectChat = true
+	s.mu.Unlock()
+}
+
+func (s *Session) IsPendingProjectChat() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.PendingProjectChat
 }
 
 // CompareAndSetAgentSessionID sets the agent session ID only if it is currently
@@ -256,6 +279,7 @@ func (s *Session) CompareAndSetAgentSessionID(id, agentType string) bool {
 	}
 	s.AgentSessionID = id
 	s.AgentType = agentType
+	s.PendingProjectChat = false
 	return true
 }
 
@@ -427,9 +451,8 @@ func (sm *SessionManager) DiscardActiveUnstartedSession(userKey string) bool {
 func (s *Session) discardTargetIfUnstarted() (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	name := strings.TrimSpace(s.Name)
 	return s.PreviousSessionID, s.AgentSessionID == "" && s.LastUserActivity.IsZero() && len(s.History) == 0 &&
-		!s.busy && name != "default"
+		!s.busy && s.PendingProjectChat
 }
 
 // NewSideSession registers a new session for userKey without changing the active
@@ -744,6 +767,7 @@ func (sm *SessionManager) saveLocked() {
 			// restart; otherwise a /switch followed by a crash would lose the
 			// exemption and the next message after restart would be rotated.
 			ExplicitActivatedAt: s.ExplicitActivatedAt,
+			PendingProjectChat:  s.PendingProjectChat,
 		}
 		s.mu.Unlock()
 	}

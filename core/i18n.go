@@ -650,6 +650,21 @@ const (
 )
 
 var codexDesktopMessages = map[MsgKey]map[Language]string{
+	MsgCardActionUnauthorized: {
+		LangEnglish: "You are not authorized to use this card.", LangChinese: "你没有权限操作这张卡片。", LangTraditionalChinese: "你沒有權限操作這張卡片。", LangJapanese: "このカードを操作する権限がありません。", LangSpanish: "No tienes autorización para usar esta tarjeta.",
+	},
+	MsgCardActionEmptyMessage: {
+		LangEnglish: "Please enter a message.", LangChinese: "请输入消息。", LangTraditionalChinese: "請輸入訊息。", LangJapanese: "メッセージを入力してください。", LangSpanish: "Introduce un mensaje.",
+	},
+	MsgCardActionSendUnavailable: {
+		LangEnglish: "Message sending is unavailable.", LangChinese: "消息发送暂不可用。", LangTraditionalChinese: "訊息傳送暫不可用。", LangJapanese: "現在メッセージを送信できません。", LangSpanish: "El envío de mensajes no está disponible.",
+	},
+	MsgCardActionSelectionRecorded: {
+		LangEnglish: "Selection recorded.", LangChinese: "已记录选择。", LangTraditionalChinese: "已記錄選擇。", LangJapanese: "選択を記録しました。", LangSpanish: "Selección registrada.",
+	},
+	MsgCardActionLoading: {
+		LangEnglish: "⏳ Loading…", LangChinese: "⏳ 加载中…", LangTraditionalChinese: "⏳ 載入中…", LangJapanese: "⏳ 読み込み中…", LangSpanish: "⏳ Cargando…",
+	},
 	MsgProjectNotSupported: {
 		LangEnglish:            "This agent cannot read Codex Desktop projects and chats.",
 		LangChinese:            "当前 Agent 无法读取 Codex Desktop 的项目和对话。",
@@ -1115,6 +1130,11 @@ const (
 	MsgChatMessageSendButton       MsgKey = "chat_message_send_button"
 	MsgChatMessageWaiting          MsgKey = "chat_message_waiting"
 	MsgChatMessageResponded        MsgKey = "chat_message_responded"
+	MsgCardActionUnauthorized      MsgKey = "card_action_unauthorized"
+	MsgCardActionEmptyMessage      MsgKey = "card_action_empty_message"
+	MsgCardActionSendUnavailable   MsgKey = "card_action_send_unavailable"
+	MsgCardActionSelectionRecorded MsgKey = "card_action_selection_recorded"
+	MsgCardActionLoading           MsgKey = "card_action_loading"
 
 	// Agent system-prompt tool sections (Issue #1655). These are appended
 	// to the agent's own system prompt by core/interfaces.go AgentSystemPromptForLang
