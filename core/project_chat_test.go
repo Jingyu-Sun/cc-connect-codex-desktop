@@ -529,7 +529,7 @@ func TestChatHistoryCardRefreshKeepsPageAndLatestJumpsForward(t *testing.T) {
 	}
 }
 
-func TestChatHistoryCardMessageShowsImmediatelyAndAutoRefreshesOnlyFirstResponse(t *testing.T) {
+func TestChatHistoryCardMessageAutoRefreshesOnceAndDeduplicatesPersistedReply(t *testing.T) {
 	baseDir := t.TempDir()
 	root := filepath.Join(baseDir, "ai-trader")
 	if err := os.MkdirAll(root, 0o755); err != nil {
@@ -581,6 +581,26 @@ func TestChatHistoryCardMessageShowsImmediatelyAndAutoRefreshesOnlyFirstResponse
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected first-response source-card refresh")
+	}
+
+	agent.mu.Lock()
+	agent.history["chat-01"] = append(agent.history["chat-01"],
+		HistoryEntry{Role: "user", Content: "CARD_USER_MESSAGE", Timestamp: time.Now()},
+		HistoryEntry{Role: "assistant", Content: "CARD_FIRST_RESPONSE [persisted]", Timestamp: time.Now()},
+	)
+	agent.mu.Unlock()
+	persisted, err := engine.renderChatHistoryCard(sessionKey, 0, true, "")
+	if err != nil {
+		t.Fatalf("render persisted first-response card: %v", err)
+	}
+	assistantCount := 0
+	for _, message := range cardMessages(persisted) {
+		if message.Role == "assistant" {
+			assistantCount++
+		}
+	}
+	if assistantCount != 1 || !cardHasMessageContent(persisted, "assistant", "CARD_FIRST_RESPONSE [persisted]") {
+		t.Fatalf("persisted first-response card duplicated assistant response: %q", persisted.RenderText())
 	}
 
 	msg.OnFirstResponse("CARD_SECOND_RESPONSE")

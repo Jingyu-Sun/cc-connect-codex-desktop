@@ -320,6 +320,9 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 				"tag":         "input",
 				"name":        e.Name,
 				"placeholder": plainText(e.Placeholder),
+				"width":       "fill",
+				"input_type":  "multiline_text",
+				"rows":        2,
 			}
 			if e.MaxLength > 0 {
 				input["max_length"] = min(e.MaxLength, feishuCardInputMaxLength)

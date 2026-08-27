@@ -221,7 +221,8 @@ func TestRenderCardMap_ChatMessageInputUsesFormSubmit(t *testing.T) {
 	for _, want := range []string{
 		`"tag":"form"`, `"tag":"input"`, `"name":"chat_message"`,
 		`"name":"chat_message_submit"`, `"form_action_type":"submit"`,
-		`"max_length":1000`,
+		`"max_length":1000`, `"width":"fill"`,
+		`"input_type":"multiline_text"`, `"rows":2`,
 		`"action":"submit:/chat message"`, `"session_key":"feishu:oc_chat:ou_user"`,
 	} {
 		if !strings.Contains(rendered, want) {

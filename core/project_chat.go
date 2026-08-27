@@ -711,7 +711,9 @@ func (e *Engine) renderChatHistoryCard(sessionKey string, requestedPage int, ref
 		if turn.userContent != "" && !chatHistoryContains(entries, "user", turn.userContent) {
 			entries = append(entries, HistoryEntry{Role: "user", Content: turn.userContent, Timestamp: turn.submittedAt})
 		}
-		if turn.firstResponse != "" && !chatHistoryContains(entries, "assistant", turn.firstResponse) {
+		if turn.firstResponse != "" &&
+			!chatHistoryContains(entries, "assistant", turn.firstResponse) &&
+			!chatHistoryHasAssistantAfterUser(entries, turn.userContent) {
 			entries = append(entries, HistoryEntry{Role: "assistant", Content: turn.firstResponse, Timestamp: turn.respondedAt})
 		}
 	}
@@ -809,6 +811,32 @@ func chatHistoryContains(entries []HistoryEntry, role, content string) bool {
 		if entry.Role == role && strings.TrimSpace(entry.Content) == want {
 			return true
 		}
+	}
+	return false
+}
+
+// chatHistoryHasAssistantAfterUser reports whether the persisted history has
+// already recorded a response for the optimistic chat-card turn. The content
+// delivered to a platform may differ from the rollout text after references
+// are rendered, so exact assistant-text comparison alone cannot deduplicate it.
+func chatHistoryHasAssistantAfterUser(entries []HistoryEntry, userContent string) bool {
+	want := strings.TrimSpace(userContent)
+	if want == "" {
+		return false
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Role != "user" || strings.TrimSpace(entries[i].Content) != want {
+			continue
+		}
+		for _, entry := range entries[i+1:] {
+			if entry.Role == "user" {
+				return false
+			}
+			if entry.Role == "assistant" && strings.TrimSpace(entry.Content) != "" {
+				return true
+			}
+		}
+		return false
 	}
 	return false
 }
