@@ -972,6 +972,13 @@ var codexDesktopMessages = map[MsgKey]map[Language]string{
 	MsgChatHistoryChatsButton: {
 		LangEnglish: "Chat list", LangChinese: "对话列表", LangTraditionalChinese: "對話列表", LangJapanese: "チャット一覧", LangSpanish: "Lista de chats",
 	},
+	MsgChatHistoryBackChatsButton: {
+		LangEnglish:            "← Back to chat list",
+		LangChinese:            "← 返回对话列表",
+		LangTraditionalChinese: "← 返回對話列表",
+		LangJapanese:           "← チャット一覧に戻る",
+		LangSpanish:            "← Volver a la lista de chats",
+	},
 	MsgChatHistoryPageHint: {
 		LangEnglish:            "Use `/chat history <page>` to jump to a page. Refresh keeps the current page; Latest page refreshes and jumps to new messages.",
 		LangChinese:            "使用 `/chat history <页码>` 跳转。刷新会停留在当前页；“最新页”会刷新并跳到新增消息。",
@@ -1070,6 +1077,7 @@ const (
 	MsgChatHistoryRefreshButton   MsgKey = "chat_history_refresh_button"
 	MsgChatHistoryLatestButton    MsgKey = "chat_history_latest_button"
 	MsgChatHistoryChatsButton     MsgKey = "chat_history_chats_button"
+	MsgChatHistoryBackChatsButton MsgKey = "chat_history_back_chats_button"
 	MsgChatHistoryPageHint        MsgKey = "chat_history_page_hint"
 
 	// Agent system-prompt tool sections (Issue #1655). These are appended

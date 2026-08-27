@@ -200,7 +200,7 @@ git checkout codex/feishu-desktop-control
 
 ```bash
 make build-noweb \
-  VERSION=v1.5.0-codex-feishu.18 \
+  VERSION=v1.5.0-codex-feishu.19 \
   AGENTS=codex \
   PLATFORMS_INCLUDE=feishu \
   NO_WEB=1

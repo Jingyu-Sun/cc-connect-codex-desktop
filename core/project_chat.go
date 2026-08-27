@@ -662,7 +662,7 @@ func (e *Engine) renderChatHistoryCard(sessionKey string, requestedPage int, ref
 	cb.ButtonsEqual(
 		DefaultBtn(e.i18n.T(MsgChatHistoryRefreshButton), fmt.Sprintf("nav:/chat refresh %d", page.Page)),
 		PrimaryBtn(e.i18n.T(MsgChatHistoryLatestButton), "nav:/chat latest"),
-		DefaultBtn(e.i18n.T(MsgChatHistoryChatsButton), "nav:/chat list 1"),
+		DefaultBtn(e.i18n.T(MsgChatHistoryBackChatsButton), "nav:/chat list 1"),
 	)
 	cb.Note(e.i18n.T(MsgChatHistoryPageHint))
 	return cb.Build(), nil

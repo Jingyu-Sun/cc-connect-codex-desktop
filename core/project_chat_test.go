@@ -497,6 +497,9 @@ func TestChatHistoryCardRefreshKeepsPageAndLatestJumpsForward(t *testing.T) {
 		!stringSliceContains(values, "nav:/chat latest") {
 		t.Fatalf("history card actions = %v", values)
 	}
+	if button, ok := cardButtonByText(latest, "← 返回对话列表"); !ok || button.Value != "nav:/chat list 1" {
+		t.Fatalf("history back-to-chat-list button = %+v, found=%v", button, ok)
+	}
 
 	agent.mu.Lock()
 	for i := 15; i <= 19; i++ {
