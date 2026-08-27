@@ -428,12 +428,13 @@ func (p *Platform) dispatchAsMessage(sessionKey string, rc replyContext, content
 		return
 	}
 	msg := &core.Message{
-		SessionKey: sessionKey,
-		Platform:   p.name,
-		UserID:     "system",
-		UserName:   "System",
-		Content:    content,
-		ReplyCtx:   rc,
+		SessionKey:     sessionKey,
+		Platform:       p.name,
+		UserID:         "system",
+		UserName:       "System",
+		Content:        content,
+		ReplyCtx:       rc,
+		FromCardAction: true,
 	}
 	go h(p, msg)
 }

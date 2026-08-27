@@ -840,19 +840,21 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 		cmdText := strings.TrimPrefix(actionVal, "cmd:")
 		rctx := replyContext{messageID: messageID, chatID: chatID, sessionKey: sessionKey}
 		msg := &core.Message{
-			SessionKey: sessionKey,
-			Platform:   p.platformName,
-			UserID:     userID,
-			UserName:   p.resolveUserName(userID),
-			ChatName:   p.resolveChatName(chatID),
-			Content:    cmdText,
-			ReplyCtx:   rctx,
+			SessionKey:     sessionKey,
+			Platform:       p.platformName,
+			UserID:         userID,
+			UserName:       p.resolveUserName(userID),
+			ChatName:       p.resolveChatName(chatID),
+			Content:        cmdText,
+			ReplyCtx:       rctx,
+			FromCardAction: true,
 		}
 
 		slog.Info(p.tag()+": card action dispatched as command", "cmd", cmdText, "user", userID)
 
 		refreshAction, _ := event.Event.Action.Value["refresh_action"].(string)
 		refreshAction = strings.TrimSpace(refreshAction)
+		msg.RefreshesSourceCard = refreshAction != "" && p.cardNavHandler != nil
 		if refreshAction != "" && p.cardNavHandler != nil {
 			p.rememberCardActionMessageID(sessionKey, messageID)
 			return p.runCardActionUpdate(actionVal, sessionKey, func() *core.Card {

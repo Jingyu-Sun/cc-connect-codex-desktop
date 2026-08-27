@@ -209,36 +209,65 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 			for k, v := range e.Extra {
 				valMap[k] = v
 			}
-			elements = append(elements, map[string]any{
-				"tag":       "column_set",
-				"flex_mode": "none",
-				"columns": []map[string]any{
-					{
-						"tag":            "column",
-						"width":          "weighted",
-						"weight":         5,
-						"vertical_align": "center",
-						"elements": []map[string]any{
-							{
-								"tag":     "markdown",
-								"content": e.Text,
-							},
-						},
-					},
-					{
-						"tag":            "column",
-						"width":          "auto",
-						"vertical_align": "center",
-						"elements": []map[string]any{
-							{
-								"tag":   "button",
-								"text":  plainText(e.BtnText),
-								"type":  btnType,
-								"value": valMap,
-							},
+			columns := []map[string]any{
+				{
+					"tag":            "column",
+					"width":          "weighted",
+					"weight":         5,
+					"vertical_align": "center",
+					"elements": []map[string]any{
+						{
+							"tag":     "markdown",
+							"content": e.Text,
 						},
 					},
 				},
+				{
+					"tag":            "column",
+					"width":          "auto",
+					"vertical_align": "center",
+					"elements": []map[string]any{
+						{
+							"tag":   "button",
+							"text":  plainText(e.BtnText),
+							"type":  btnType,
+							"value": valMap,
+						},
+					},
+				},
+			}
+			for _, btn := range e.ExtraButtons {
+				extraType := btn.Type
+				if extraType == "" {
+					extraType = "default"
+				}
+				extraValue := map[string]string{"action": btn.Value}
+				if sessionKey != "" {
+					extraValue["session_key"] = sessionKey
+				}
+				for k, v := range btn.Extra {
+					extraValue[k] = v
+				}
+				extraButton := map[string]any{
+					"tag":   "button",
+					"text":  plainText(btn.Text),
+					"type":  extraType,
+					"value": extraValue,
+				}
+				if btn.Disabled {
+					extraButton["disabled"] = true
+				}
+				columns = append(columns, map[string]any{
+					"tag":            "column",
+					"width":          "auto",
+					"vertical_align": "center",
+					"elements":       []map[string]any{extraButton},
+				})
+			}
+			elements = append(elements, map[string]any{
+				"tag":       "column_set",
+				"flex_mode": "none",
+				"columns":   columns,
 			})
 		case core.CardSelect:
 			var options []map[string]any
@@ -299,6 +328,9 @@ func renderDeleteModeCheckerCard(card *core.Card, base map[string]any) (map[stri
 	for _, elem := range card.Elements {
 		switch e := elem.(type) {
 		case core.CardListItem:
+			if len(e.ExtraButtons) > 0 {
+				return nil, false
+			}
 			id, selectable, ok := parseDeleteModeListItemAction(e.BtnValue)
 			if !ok {
 				return nil, false

@@ -881,6 +881,13 @@ var codexDesktopMessages = map[MsgKey]map[Language]string{
 		LangJapanese:           "新しいチャット",
 		LangSpanish:            "Nuevo chat",
 	},
+	MsgChatViewButton: {
+		LangEnglish:            "View",
+		LangChinese:            "查看",
+		LangTraditionalChinese: "查看",
+		LangJapanese:           "表示",
+		LangSpanish:            "Ver",
+	},
 	MsgChatHistoryUsage: {
 		LangEnglish:            "Usage: `/chat current | history [page|latest] | refresh | latest`",
 		LangChinese:            "用法：`/chat current | history [页码|latest] | refresh | latest`",
@@ -1032,6 +1039,7 @@ const (
 	MsgChatCardTitleProject       MsgKey = "chat_card_title_project"
 	MsgChatCardItem               MsgKey = "chat_card_item"
 	MsgChatNewButton              MsgKey = "chat_new_button"
+	MsgChatViewButton             MsgKey = "chat_view_button"
 	MsgChatHistoryUsage           MsgKey = "chat_history_usage"
 	MsgChatHistoryNotSupported    MsgKey = "chat_history_not_supported"
 	MsgChatHistoryNoBound         MsgKey = "chat_history_no_bound"

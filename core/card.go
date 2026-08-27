@@ -54,14 +54,15 @@ type CardNote struct {
 	Tag  string
 }
 
-// CardListItem renders a row with description text on the left and a button on the right.
+// CardListItem renders a row with description text on the left and buttons on the right.
 // On Feishu this maps to div+extra; on other platforms it degrades to a text line.
 type CardListItem struct {
-	Text     string            // left-side description
-	BtnText  string            // button label
-	BtnType  string            // "primary", "default", "danger"
-	BtnValue string            // callback data
-	Extra    map[string]string // additional key-value pairs carried in the callback
+	Text         string            // left-side description
+	BtnText      string            // primary button label
+	BtnType      string            // "primary", "default", "danger"
+	BtnValue     string            // primary button callback data
+	Extra        map[string]string // additional key-value pairs carried in the primary callback
+	ExtraButtons []CardButton      // optional additional buttons rendered after the primary button
 }
 
 // CardSelect renders a dropdown selector.
@@ -239,6 +240,16 @@ func (b *CardBuilder) ListItemBtnExtra(desc, btnText, btnType, btnValue string, 
 	return b
 }
 
+// ListItemBtnExtraActions is like ListItemBtnExtra and appends additional
+// actions to the same list row.
+func (b *CardBuilder) ListItemBtnExtraActions(desc, btnText, btnType, btnValue string, extra map[string]string, buttons ...CardButton) *CardBuilder {
+	b.card.Elements = append(b.card.Elements, CardListItem{
+		Text: desc, BtnText: btnText, BtnType: btnType, BtnValue: btnValue, Extra: extra,
+		ExtraButtons: append([]CardButton(nil), buttons...),
+	})
+	return b
+}
+
 // Select appends a dropdown selector element.
 func (b *CardBuilder) Select(placeholder string, options []CardSelectOption, initValue string) *CardBuilder {
 	if len(options) > 0 {
@@ -316,7 +327,13 @@ func (c *Card) RenderText() string {
 			sb.WriteString(e.Text)
 			sb.WriteString("  [")
 			sb.WriteString(e.BtnText)
-			sb.WriteString("]\n")
+			sb.WriteString("]")
+			for _, btn := range e.ExtraButtons {
+				sb.WriteString("  [")
+				sb.WriteString(btn.Text)
+				sb.WriteString("]")
+			}
+			sb.WriteString("\n")
 		case CardSelect:
 			sb.WriteString(e.Placeholder)
 			sb.WriteString(": ")
@@ -363,7 +380,13 @@ func (c *Card) CollectButtons() [][]ButtonOption {
 				rows = append(rows, row)
 			}
 		case CardListItem:
-			rows = append(rows, []ButtonOption{{Text: e.BtnText, Data: e.BtnValue}})
+			row := []ButtonOption{{Text: e.BtnText, Data: e.BtnValue}}
+			for _, btn := range e.ExtraButtons {
+				if !btn.Disabled {
+					row = append(row, ButtonOption{Text: btn.Text, Data: btn.Value})
+				}
+			}
+			rows = append(rows, row)
 		}
 	}
 	return rows

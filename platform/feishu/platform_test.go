@@ -323,7 +323,7 @@ func TestInteractivePlatform_CommandActionRefreshesSourceCardAfterDispatch(t *te
 
 	var commandApplied atomic.Bool
 	ip.handler = func(_ core.Platform, msg *core.Message) {
-		if msg.Content == "/chat bind chat-11" {
+		if msg.Content == "/chat bind chat-11" && msg.FromCardAction && msg.RefreshesSourceCard {
 			commandApplied.Store(true)
 		}
 	}

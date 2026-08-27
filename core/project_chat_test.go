@@ -17,6 +17,7 @@ type projectChatTestAgent struct {
 	history      map[string][]HistoryEntry
 	historyCache map[string][]HistoryEntry
 	running      bool
+	historyCalls int
 
 	mu          sync.Mutex
 	lastResume  string
@@ -90,6 +91,7 @@ func (a *projectChatTestAgent) ListProjectChats(_ context.Context, rootPath stri
 func (a *projectChatTestAgent) GetProjectChatHistoryPage(_ context.Context, chatID string, page, pageSize int, refresh bool) (AgentChatHistoryPage, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.historyCalls++
 	if a.historyCache == nil {
 		a.historyCache = make(map[string][]HistoryEntry)
 	}
@@ -317,6 +319,97 @@ func TestProjectChatCardsReflectSelectionAndBindingAfterCommands(t *testing.T) {
 	}
 	if chatItems[0].Extra["refresh_action"] != "nav:/chat list 2" {
 		t.Fatalf("bound chat refresh action lost its page: %+v", chatItems[0].Extra)
+	}
+	if len(chatItems[0].ExtraButtons) != 1 || chatItems[0].ExtraButtons[0].Text != "查看" || chatItems[0].ExtraButtons[0].Value != "nav:/chat latest" {
+		t.Fatalf("bound chat view action = %+v", chatItems[0].ExtraButtons)
+	}
+}
+
+func TestCardProjectAndChatSelectionIsSilentUntilView(t *testing.T) {
+	baseDir := t.TempDir()
+	root := filepath.Join(baseDir, "ai-trader")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatalf("create project root: %v", err)
+	}
+	agent, _ := newProjectChatTestData(root, 12)
+	agent.history["chat-11"] = []HistoryEntry{{
+		Role: "assistant", Content: "existing reply", Timestamp: time.Unix(10_001, 0),
+	}}
+	platform := &stubPlatformEngine{n: "test"}
+	storeDir := t.TempDir()
+	engine := NewEngine("test", agent, []Platform{platform}, filepath.Join(storeDir, "sessions.json"), LangChinese)
+	engine.SetMultiWorkspace(baseDir, filepath.Join(storeDir, "bindings.json"))
+	defer engine.Stop()
+
+	sessionKey := "test:channel:user"
+	message := func(fromCard bool) *Message {
+		return &Message{
+			SessionKey: sessionKey, ChannelKey: "channel", Platform: "test",
+			UserID: "user", ReplyCtx: "reply-context", FromCardAction: fromCard, RefreshesSourceCard: fromCard,
+		}
+	}
+
+	engine.cmdProject(platform, message(true), []string{"select", "missing-project"})
+	if sent := platform.getSent(); len(sent) != 1 {
+		t.Fatalf("card project selection error was silenced: %v", sent)
+	}
+	platform.clearSent()
+
+	engine.cmdProject(platform, message(true), []string{"select", "1"})
+	if sent := platform.getSent(); len(sent) != 0 {
+		t.Fatalf("card project selection sent redundant reply: %v", sent)
+	}
+	cardWithoutRefresh := message(true)
+	cardWithoutRefresh.RefreshesSourceCard = false
+	engine.cmdProject(platform, cardWithoutRefresh, []string{"select", "1"})
+	if sent := platform.getSent(); len(sent) != 1 || !strings.Contains(sent[0], "已选择项目") {
+		t.Fatalf("card selection without source refresh reply = %v", sent)
+	}
+	platform.clearSent()
+	engine.cmdProject(platform, message(false), []string{"select", "1"})
+	if sent := platform.getSent(); len(sent) != 1 || !strings.Contains(sent[0], "已选择项目") {
+		t.Fatalf("typed project selection reply = %v", sent)
+	}
+	platform.clearSent()
+
+	workspace := engine.workspacePool.GetOrCreate(normalizeWorkspacePath(root))
+	workspace.mu.Lock()
+	workspace.agent = agent
+	workspace.sessions = NewSessionManager(filepath.Join(storeDir, "workspace-sessions.json"))
+	workspace.mu.Unlock()
+
+	engine.cmdChat(platform, message(true), []string{"bind", "chat-11"})
+	if sent := platform.getSent(); len(sent) != 0 {
+		t.Fatalf("card chat binding sent redundant history reply: %v", sent)
+	}
+	agent.mu.Lock()
+	historyCalls := agent.historyCalls
+	agent.mu.Unlock()
+	if historyCalls != 0 {
+		t.Fatalf("card chat binding read history before View: %d calls", historyCalls)
+	}
+
+	chatCard, err := engine.renderChatListCard(sessionKey, 2)
+	if err != nil {
+		t.Fatalf("render bound chat card: %v", err)
+	}
+	items := cardListItems(chatCard)
+	if len(items) == 0 || len(items[0].ExtraButtons) != 1 || items[0].ExtraButtons[0].Value != "nav:/chat latest" {
+		t.Fatalf("bound chat does not expose View action: %+v", items)
+	}
+	if card := engine.handleCardNav("nav:/chat latest", sessionKey); card == nil || !strings.Contains(card.RenderText(), "existing reply") {
+		t.Fatalf("View did not render latest chat content: %#v", card)
+	}
+	agent.mu.Lock()
+	historyCalls = agent.historyCalls
+	agent.mu.Unlock()
+	if historyCalls != 1 {
+		t.Fatalf("View history calls = %d, want 1", historyCalls)
+	}
+
+	engine.cmdChat(platform, message(false), []string{"bind", "chat-11"})
+	if sent := platform.getSent(); len(sent) != 1 || !strings.Contains(sent[0], "已绑定对话") || !strings.Contains(sent[0], "existing reply") {
+		t.Fatalf("typed chat binding reply = %v", sent)
 	}
 }
 

@@ -428,6 +428,15 @@ type Message struct {
 	ReplyCtx         any    // platform-specific context needed for replying
 	FromVoice        bool   // true if message originated from voice transcription
 	ModeOverride     string // if set, temporarily override agent permission mode for this message
+	// FromCardAction is true when a platform synthesized this message from a
+	// card button or selector. Plain text typed by a user must leave it false.
+	// Command handlers may use this to avoid redundant success replies when the
+	// originating card already provides an in-place visual confirmation.
+	FromCardAction bool
+	// RefreshesSourceCard is true only when the platform will replace the
+	// originating card after the command finishes. It prevents card-origin
+	// commands without visual feedback from being silenced accidentally.
+	RefreshesSourceCard bool
 	// IsPermissionResponse is set by inline-button / card-action paths in
 	// platforms when a synthesized message is forwarded as a permission
 	// decision (e.g. Telegram handleCallbackQuery for perm:allow/deny,

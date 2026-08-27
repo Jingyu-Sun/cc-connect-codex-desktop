@@ -163,6 +163,9 @@ func (e *Engine) cmdProject(p Platform, msg *Message, args []string) {
 			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
 			return
 		}
+		if msg.FromCardAction && msg.RefreshesSourceCard {
+			return
+		}
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgProjectSelected, project.Name, project.RootPath))
 	case "current":
 		project, ok := e.currentAgentProject(effectiveWorkspaceChannelKey(msg), provider)
@@ -264,6 +267,9 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 			state.workspaceDir = project.RootPath
 			state.mu.Unlock()
 			e.startUnsolicitedReader(state, session, sessions, interactiveKey, project.RootPath)
+		}
+		if msg.FromCardAction && msg.RefreshesSourceCard {
+			return
 		}
 		boundNotice := e.i18n.Tf(MsgChatBound, chat.Title, shortAgentID(chat.ID))
 		if _, ok := agent.(ProjectChatHistoryProvider); ok {
@@ -520,10 +526,17 @@ func (e *Engine) renderChatListCard(sessionKey string, page int) (*Card, error) 
 		if chat.ID == activeID {
 			marker, buttonType = "▶", "primary"
 		}
+		desc := e.i18n.Tf(MsgChatCardItem, marker, truncateControlTitle(chat.Title), shortAgentID(chat.ID), formatControlTime(chat.ModifiedAt))
+		extra := map[string]string{"refresh_action": fmt.Sprintf("nav:/chat list %d", page)}
+		if chat.ID == activeID {
+			cb.ListItemBtnExtraActions(
+				desc, fmt.Sprintf("#%d", i+1), buttonType, "cmd:/chat bind "+chat.ID, extra,
+				DefaultBtn(e.i18n.T(MsgChatViewButton), "nav:/chat latest"),
+			)
+			continue
+		}
 		cb.ListItemBtnExtra(
-			e.i18n.Tf(MsgChatCardItem, marker, truncateControlTitle(chat.Title), shortAgentID(chat.ID), formatControlTime(chat.ModifiedAt)),
-			fmt.Sprintf("#%d", i+1), buttonType, "cmd:/chat bind "+chat.ID,
-			map[string]string{"refresh_action": fmt.Sprintf("nav:/chat list %d", page)},
+			desc, fmt.Sprintf("#%d", i+1), buttonType, "cmd:/chat bind "+chat.ID, extra,
 		)
 	}
 	cb.ButtonsEqual(controlPaginationButtons(e, "/chat list", page, totalPages)...)
