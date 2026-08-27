@@ -366,6 +366,9 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 		e.clearChatHistoryPage(msg.SessionKey)
 		name := strings.TrimSpace(strings.Join(args[1:], " "))
 		sessions.NewSession(msg.SessionKey, name)
+		if msg.FromCardAction && msg.RefreshesSourceCard {
+			return
+		}
 		if name == "" {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgChatNew))
 		} else {
@@ -375,6 +378,14 @@ func (e *Engine) cmdChat(p Platform, msg *Message, args []string) {
 		active := sessions.GetOrCreateActive(msg.SessionKey)
 		activeID := active.GetAgentSessionID()
 		if activeID == "" {
+			if supportsCards(p) {
+				card, historyErr := e.renderChatHistoryCard(msg.SessionKey, 0, false, "")
+				if historyErr == nil {
+					e.replyWithCard(p, msg.ReplyCtx, card)
+					return
+				}
+				slog.Warn("pending chat card unavailable", "error", historyErr)
+			}
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgChatCurrentPending))
 			return
 		}
@@ -606,30 +617,51 @@ func (e *Engine) renderChatListCard(sessionKey string, page int) (*Card, error) 
 	if err != nil {
 		return nil, err
 	}
-	if len(chats) == 0 {
+	active := sessions.GetOrCreateActive(sessionKey)
+	activeID := active.GetAgentSessionID()
+	hasPendingChat := isPendingProjectChat(active)
+	totalChats := len(chats)
+	if hasPendingChat {
+		totalChats++
+	}
+	newChatButton := DefaultBtn(e.i18n.T(MsgChatNewButton), "cmd:/chat new")
+	newChatButton.Extra = map[string]string{"refresh_action": "nav:/chat list 1"}
+	if totalChats == 0 {
+		emptyNewChatButton := newChatButton
+		emptyNewChatButton.Type = "primary"
 		return NewCard().Title(e.i18n.Tf(MsgChatCardTitleProject, project.Name, 0), "turquoise").
 			Markdown(e.i18n.Tf(MsgChatEmpty, project.Name)).
-			ButtonsEqual(PrimaryBtn(e.i18n.T(MsgChatNewButton), "cmd:/chat new"), e.chatListBackButton(sessionKey)).Build(), nil
+			ButtonsEqual(emptyNewChatButton, e.chatListBackButton(sessionKey)).Build(), nil
 	}
-	page, start, end, totalPages := pageWindow(len(chats), page)
-	activeID := sessions.GetOrCreateActive(sessionKey).GetAgentSessionID()
-	hasBoundChat := false
+	page, start, end, totalPages := pageWindow(totalChats, page)
+	hasBoundChat := hasPendingChat
 	for _, chat := range chats {
 		if chat.ID == activeID {
 			hasBoundChat = true
 			break
 		}
 	}
-	cb := NewCard().Title(e.i18n.Tf(MsgChatCardTitleProject, project.Name, len(chats)), "turquoise")
-	for i := start; i < end; i++ {
-		chat := chats[i]
+	cb := NewCard().Title(e.i18n.Tf(MsgChatCardTitleProject, project.Name, totalChats), "turquoise")
+	for position := start; position < end; position++ {
+		if hasPendingChat && position == 0 {
+			cb.ListItemBtnExtra(
+				e.i18n.Tf(MsgChatCardItem, "▶", e.pendingChatTitle(active), e.i18n.T(MsgChatPendingStatus), formatControlTime(active.GetUpdatedAt())),
+				e.i18n.T(MsgChatPendingBadge), "primary", "nav:/chat list 1", nil,
+			)
+			continue
+		}
+		chatIndex := position
+		if hasPendingChat {
+			chatIndex--
+		}
+		chat := chats[chatIndex]
 		marker, buttonType := "◻", "default"
 		if chat.ID == activeID {
 			marker, buttonType = "▶", "primary"
 		}
 		cb.ListItemBtnExtra(
 			e.i18n.Tf(MsgChatCardItem, marker, truncateControlTitle(chat.Title), shortAgentID(chat.ID), formatControlTime(chat.ModifiedAt)),
-			fmt.Sprintf("#%d", i+1), buttonType, "cmd:/chat bind "+chat.ID,
+			fmt.Sprintf("#%d", chatIndex+1), buttonType, "cmd:/chat bind "+chat.ID,
 			map[string]string{"refresh_action": fmt.Sprintf("nav:/chat list %d", page)},
 		)
 	}
@@ -640,10 +672,27 @@ func (e *Engine) renderChatListCard(sessionKey string, page int) (*Card, error) 
 	}
 	cb.ButtonsEqual(
 		viewButton,
-		DefaultBtn(e.i18n.T(MsgChatNewButton), "cmd:/chat new"),
+		newChatButton,
 		e.chatListBackButton(sessionKey),
 	)
 	return cb.Build(), nil
+}
+
+func isPendingProjectChat(session *Session) bool {
+	if session == nil || session.GetAgentSessionID() != "" {
+		return false
+	}
+	return strings.TrimSpace(session.GetName()) != "default"
+}
+
+func (e *Engine) pendingChatTitle(session *Session) string {
+	if session != nil {
+		name := strings.TrimSpace(session.GetName())
+		if name != "" && name != "default" && name != "session" {
+			return truncateControlTitle(name)
+		}
+	}
+	return e.i18n.T(MsgChatPendingTitle)
 }
 
 func (e *Engine) projectListBackButton() CardButton {
@@ -683,18 +732,24 @@ func (e *Engine) renderChatHistoryCard(sessionKey string, requestedPage int, ref
 	}
 	active := sessions.GetOrCreateActive(sessionKey)
 	chatID := active.GetAgentSessionID()
-	if chatID == "" {
-		return nil, fmt.Errorf("%s", e.i18n.T(MsgChatHistoryNoBound))
-	}
-	page, err := provider.GetProjectChatHistoryPage(e.ctx, chatID, requestedPage, desktopChatHistoryPageSize, refresh)
-	if err != nil {
-		return nil, err
+	pendingChat := chatID == ""
+	var page AgentChatHistoryPage
+	if !pendingChat {
+		loadedPage, historyErr := provider.GetProjectChatHistoryPage(e.ctx, chatID, requestedPage, desktopChatHistoryPageSize, refresh)
+		if historyErr != nil {
+			return nil, historyErr
+		}
+		page = loadedPage
 	}
 	e.rememberChatHistoryPage(sessionKey, page.Page)
 
 	title := strings.TrimSpace(active.GetName())
 	if title == "" {
-		title = e.currentSessionDisplayName(agent, sessions, chatID)
+		if pendingChat {
+			title = e.pendingChatTitle(active)
+		} else {
+			title = e.currentSessionDisplayName(agent, sessions, chatID)
+		}
 	}
 	pageLabel := fmt.Sprintf("%d/%d", page.Page, page.TotalPages)
 	if page.TotalPages == 0 {
@@ -718,7 +773,11 @@ func (e *Engine) renderChatHistoryCard(sessionKey string, requestedPage int, ref
 		}
 	}
 	if len(entries) == 0 {
-		cb.Markdown(e.i18n.T(MsgChatHistoryEmpty))
+		if pendingChat {
+			cb.Markdown(e.i18n.T(MsgChatCurrentPending))
+		} else {
+			cb.Markdown(e.i18n.T(MsgChatHistoryEmpty))
+		}
 	} else {
 		maxLen := e.historyEntryMaxLen()
 		for i, entry := range entries {

@@ -293,11 +293,90 @@ func TestProjectChatCardsExposeStableFeishuActionsAndPagination(t *testing.T) {
 	if !stringSliceContains(values, "cmd:/chat new") || !stringSliceContains(values, "nav:/chat list 2") || !stringSliceContains(values, "nav:/project list 1") {
 		t.Fatalf("chat card actions = %v", values)
 	}
+	if button, ok := cardButtonByText(chatCard, "新建对话"); !ok || button.Extra["refresh_action"] != "nav:/chat list 1" {
+		t.Fatalf("new-chat button does not refresh its source card: %+v, found=%v", button, ok)
+	}
 	if button, ok := cardButtonByText(chatCard, "查看"); !ok || !button.Disabled {
 		t.Fatalf("chat View button before binding = %+v, found=%v", button, ok)
 	}
 	if button, ok := cardButtonByText(chatCard, "← 返回项目列表"); !ok || button.Value != "nav:/project list 1" {
 		t.Fatalf("chat back button = %+v, found=%v", button, ok)
+	}
+}
+
+func TestChatListCardNewButtonAddsBoundPendingChatAndOpensComposer(t *testing.T) {
+	baseDir := t.TempDir()
+	root := filepath.Join(baseDir, "ai-trader")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatalf("create project root: %v", err)
+	}
+	agent, _ := newProjectChatTestData(root, 3)
+	platform := &stubCardPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
+	storeDir := t.TempDir()
+	engine := NewEngine("test", agent, []Platform{platform}, filepath.Join(storeDir, "sessions.json"), LangChinese)
+	engine.SetMultiWorkspace(baseDir, filepath.Join(storeDir, "bindings.json"))
+	defer engine.Stop()
+
+	sessionKey := "test:channel:user"
+	engine.workspaceBindings.Bind("project:test", "test:channel", "channel", root)
+	workspace := engine.workspacePool.GetOrCreate(normalizeWorkspacePath(root))
+	workspaceSessions := NewSessionManager(filepath.Join(storeDir, "workspace-sessions.json"))
+	workspace.mu.Lock()
+	workspace.agent = agent
+	workspace.sessions = workspaceSessions
+	workspace.mu.Unlock()
+
+	initial, err := engine.renderChatListCard(sessionKey, 1)
+	if err != nil {
+		t.Fatalf("render initial chat list: %v", err)
+	}
+	newButton, ok := cardButtonByText(initial, "新建对话")
+	if !ok || newButton.Extra["refresh_action"] != "nav:/chat list 1" {
+		t.Fatalf("new-chat button = %+v, found=%v", newButton, ok)
+	}
+
+	engine.cmdChat(platform, &Message{
+		SessionKey: sessionKey, ChannelKey: "channel", Platform: "test", ReplyCtx: "reply-context",
+		FromCardAction: true, RefreshesSourceCard: true,
+	}, []string{"new"})
+	if sent := platform.getSent(); len(sent) != 0 {
+		t.Fatalf("card-origin new chat sent redundant confirmation: %v", sent)
+	}
+
+	pendingList, err := engine.renderChatListCard(sessionKey, 1)
+	if err != nil {
+		t.Fatalf("render pending chat list: %v", err)
+	}
+	if pendingList.Header == nil || !strings.Contains(pendingList.Header.Title, "4 个对话") {
+		t.Fatalf("pending chat was not included in list count: %+v", pendingList.Header)
+	}
+	items := cardListItems(pendingList)
+	if len(items) != 4 || !strings.HasPrefix(items[0].Text, "▶") ||
+		!strings.Contains(items[0].Text, "新对话") || !strings.Contains(items[0].Text, "等待第一条消息") ||
+		items[0].BtnType != "primary" {
+		t.Fatalf("pending chat list item = %+v", items)
+	}
+	viewButton, ok := cardButtonByText(pendingList, "查看")
+	if !ok || viewButton.Disabled || viewButton.Value != "nav:/chat latest" {
+		t.Fatalf("pending chat View button = %+v, found=%v", viewButton, ok)
+	}
+
+	detail := engine.handleCardNav(viewButton.Value, sessionKey)
+	if detail == nil || detail.Header == nil || !strings.Contains(detail.Header.Title, "新对话") ||
+		!strings.Contains(detail.RenderText(), "尚未发送第一条消息") {
+		t.Fatalf("pending chat detail = %#v", detail)
+	}
+	inputs := cardTextInputs(detail)
+	if len(inputs) != 1 || inputs[0].Disabled || inputs[0].SubmitValue != "submit:/chat message" {
+		t.Fatalf("pending chat composer = %+v", inputs)
+	}
+
+	engine.cmdChat(platform, &Message{SessionKey: sessionKey, Platform: "test", ReplyCtx: "reply-context"}, []string{"current"})
+	platform.mu.Lock()
+	repliedCards := append([]*Card(nil), platform.repliedCards...)
+	platform.mu.Unlock()
+	if len(repliedCards) != 1 || len(cardTextInputs(repliedCards[0])) != 1 {
+		t.Fatalf("/chat current did not open the pending chat detail card: %+v", repliedCards)
 	}
 }
 

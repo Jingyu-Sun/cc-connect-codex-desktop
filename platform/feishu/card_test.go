@@ -254,6 +254,25 @@ func TestRenderCardMap_ListItemCarriesRefreshAction(t *testing.T) {
 	}
 }
 
+func TestRenderCardMap_ActionButtonCarriesRefreshAction(t *testing.T) {
+	button := core.DefaultBtn("New chat", "cmd:/chat new")
+	button.Extra = map[string]string{"refresh_action": "nav:/chat list 1"}
+	card := core.NewCard().Buttons(button).Build()
+	raw, err := json.Marshal(renderCardMap(card, "feishu:oc_chat:ou_user"))
+	if err != nil {
+		t.Fatalf("marshal rendered card: %v", err)
+	}
+	rendered := string(raw)
+	for _, want := range []string{
+		`"action":"cmd:/chat new"`, `"refresh_action":"nav:/chat list 1"`,
+		`"session_key":"feishu:oc_chat:ou_user"`,
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("rendered action button missing %q: %s", want, rendered)
+		}
+	}
+}
+
 func TestRenderCardMap_DeleteModeUsesCheckerForm(t *testing.T) {
 	card := core.NewCard().
 		Title("删除会话", "carmine").
